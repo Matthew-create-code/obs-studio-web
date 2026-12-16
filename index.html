@@ -141,6 +141,18 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 .fr b{font-weight:400;color:var(--dim)}
 .fr span.v{background:var(--btn);padding:4px 10px;border-radius:3px;min-width:110px}
 #toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);background:#14151bee;border:1px solid #3d4150;padding:7px 16px;border-radius:5px;font-size:12px;z-index:90;display:none;white-space:nowrap}
+
+.mm{min-width:210px;padding:3px 0}
+.mm .mr{display:flex;align-items:center;padding:5px 10px 5px 4px;gap:4px;position:relative;font-size:11.5px;white-space:nowrap}
+.mm .mr .ck{width:16px;text-align:center;font-size:11px}
+.mm .mr .lb{flex:1}
+.mm .mr .sc{color:#a9acb8;padding-left:24px;font-size:11px}
+.mm .mr .ar{width:12px;text-align:right;font-size:9px}
+.mm .mr.dis{opacity:.38;pointer-events:none}
+.mm .mr:active{background:var(--sel)}
+.mm .sub{position:absolute;left:100%;top:-4px;z-index:70}
+.mm hr{margin:3px 0}
+.meter{filter:brightness(.5) saturate(.85)}
 </style>
 </head>
 <body>
@@ -283,42 +295,86 @@ function openApp(){
 $('#openBtn').addEventListener('click',openApp);
 
 /* ---------- menus ---------- */
-var MENUS={
- File:['Show Recordings','Remove Unused Files','-','Settings','Exit'],
- Edit:['Undo','Redo','-','Lock Preview','Scale Canvas Content','Transform','Copy','Paste'],
- View:['Always On Top','Source Toolbar','Status Bar','Studio Mode','Multiview'],
- Docks:['Scenes','Sources','Audio Mixer','Scene Transitions','Controls','Reset Docks'],
- Profile:['New','Duplicate','Rename','Remove','Import','Export'],
- 'Scene Collection':['New','Duplicate','Rename','Remove','Import','Export'],
- Tools:['Auto-Configuration Wizard','Output Timer','Scripts'],
- Help:['Help Portal','Website','Discord Server','What\u2019s New','Show Log Files','About']
-};
+var st={aot:false,lockPrev:false,srcTB:true,status:true,lockUI:false,sceneList:false,docks:{scenes:true,sources:true,audio:true,trans:true,ctrl:true}};
 var menubar=$('#menubar'), openMenu=null;
-Object.keys(MENUS).forEach(function(k){
-  var d=document.createElement('div');d.className='mi';d.textContent=k;menubar.appendChild(d);
-  d.addEventListener('click',function(e){e.stopPropagation();toggleMenu(d,k)});
-});
-function closeMenu(){var o=$('.dd');if(o)o.remove();[].forEach.call(document.querySelectorAll('.mi.on'),function(m){m.classList.remove('on')});openMenu=null}
+var MENU_ORDER=['File','Edit','View','Docks','Profile','Scene Collection','Tools','Help'];
+function M(l,o){o=o||{};o.l=l;return o}
+function applyLayout(){
+  var map={scenes:'#scenes',sources:'#sources',audio:'#audio',trans:'#trans',ctrl:'#ctrl'},any=false;
+  Object.keys(map).forEach(function(k){$(map[k]).style.display=st.docks[k]?'':'none';if(st.docks[k])any=true});
+  $('#docks').style.display=any?'':'none';
+  $('#props').style.display=st.srcTB?'':'none';
+  $('#status').style.display=st.status?'':'none';
+}
+function menuDef(){
+  var hasS=selSrc>-1;
+  var NAF=function(){toast(NA)};
+  var link=function(u){return function(){window.open(u,'_blank','noopener')}};
+  var dock=function(l,k){return M(l,{chk:st.docks[k],act:function(){st.docks[k]=!st.docks[k];applyLayout()}})};
+  var tf=function(l,k){return M(l,{k:k,act:NAF})};
+  var prof=function(){return [M('New',{act:NAF}),M('Duplicate',{act:NAF}),M('Rename',{act:NAF}),M('Remove',{act:NAF}),'-',M('Import',{act:NAF}),M('Export',{act:NAF})]};
+  var D={};
+  D['File']=[M('Show Recordings',{act:NAF}),M('Remux Recordings',{act:NAF}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:NAF}),M('Show Profile Folder',{act:NAF}),'-',M('Exit',{act:confirmExit})];
+  D['Edit']=[M('Undo',{k:'Ctrl+Z',dis:1}),M('Redo',{k:'Ctrl+Y',dis:1}),'-',
+    M('Copy',{k:'Ctrl+C',dis:!hasS}),M('Paste (Reference)',{k:'Ctrl+V',dis:1}),M('Paste (Duplicate)',{dis:1}),'-',
+    M('Copy Filters',{dis:!hasS}),M('Paste Filters',{dis:1}),'-',
+    M('Transform',{dis:!hasS,sub:[tf('Edit Transform...','Ctrl+E'),tf('Reset Transform','Ctrl+R'),'-',tf('Rotate 90 degrees CW'),tf('Rotate 90 degrees CCW'),tf('Rotate 180 degrees'),'-',tf('Flip Horizontal'),tf('Flip Vertical'),'-',tf('Fit to screen','Ctrl+F'),tf('Stretch to screen','Ctrl+S'),tf('Center to screen','Ctrl+D'),tf('Vertical center'),tf('Horizontal center')]}),
+    M('Order',{dis:!hasS,sub:[tf('Move Up','Ctrl+Up'),tf('Move Down','Ctrl+Down'),tf('Move to Top','Ctrl+Home'),tf('Move to Bottom','Ctrl+End')]}),
+    M('Preview Scaling',{sub:[M('Scale to Window',{chk:true,act:NAF}),M('Canvas (1920x1080, 16:9)',{act:NAF}),M('Output (1280x720, 16:9)',{act:NAF})]}),
+    M('Lock Preview',{chk:st.lockPrev,act:function(){st.lockPrev=!st.lockPrev}}),'-',
+    M('Advanced Audio Properties',{act:NAF})];
+  D['View']=[M('Always On Top',{chk:st.aot,act:NAF}),M('Fullscreen Interface',{k:'F11',act:function(){$('#wMax').click()}}),'-',
+    M('Multiview',{sub:[M('Windowed',{act:NAF}),M('Fullscreen',{act:NAF})]}),'-',
+    M('Source Toolbar',{chk:st.srcTB,act:function(){st.srcTB=!st.srcTB;applyLayout()}}),
+    M('Status Bar',{chk:st.status,act:function(){st.status=!st.status;applyLayout()}}),
+    M('Scene List Mode',{chk:st.sceneList,act:NAF})];
+  D['Docks']=[dock('Scenes','scenes'),dock('Sources','sources'),dock('Audio Mixer','audio'),dock('Scene Transitions','trans'),dock('Controls','ctrl'),M('Stats',{act:NAF}),'-',
+    M('Custom Browser Docks...',{act:NAF}),'-',
+    M('Lock UI',{chk:st.lockUI,act:function(){st.lockUI=!st.lockUI}}),
+    M('Reset UI',{act:function(){st.docks={scenes:true,sources:true,audio:true,trans:true,ctrl:true};st.srcTB=true;st.status=true;st.lockUI=false;applyLayout()}})];
+  D['Profile']=prof().concat(['-',M('Untitled',{chk:true})]);
+  D['Scene Collection']=prof().concat([M('Check for Missing Files',{act:NAF}),'-',M('Untitled',{chk:true})]);
+  D['Tools']=[M('Auto-Configuration Wizard',{act:NAF}),M('WebSocket Server Settings',{act:NAF}),M('Output Timer',{act:NAF}),M('Scripts',{act:NAF}),M('Automatic Scene Switcher',{act:NAF})];
+  D['Help']=[M('Help Portal',{act:link('https://obsproject.com/kb')}),M('Visit Website',{act:link('https://obsproject.com')}),M('Join Discord Server',{act:link('https://obsproject.com/discord')}),'-',
+    M('What\u2019s New',{act:link('https://obsproject.com/blog/obs-studio-28-release-notes')}),
+    M('Log Files',{sub:[M('Show Log Files',{act:NAF}),M('Upload Current Log File',{act:NAF}),M('Upload Last Log File',{act:NAF}),M('View Current Log',{act:NAF})]}),
+    M('Crash Reports',{sub:[M('Show Crash Reports',{act:NAF}),M('Upload Last Crash Report',{act:NAF})]}),
+    M('Check For Updates',{act:NAF}),'-',
+    M('About',{act:function(){modal('About OBS Studio','<div>OBS Studio 28.0.0 (64-bit, windows)</div><div style=\"color:var(--dim)\">Fan-made web recreation of the OBS Studio interface. Not the real OBS.</div>',[['OK']])}})];
+  return D;
+}
+function buildList(items,cls){
+  var dd=document.createElement('div');dd.className=cls;
+  items.forEach(function(it){
+    if(it==='-'){dd.appendChild(document.createElement('hr'));return}
+    var r=document.createElement('div');r.className='mr'+(it.dis?' dis':'');
+    r.innerHTML='<span class=\"ck\">'+(it.chk?'\u2713':'')+'</span><span class=\"lb\">'+esc(it.l)+'</span><span class=\"sc\">'+(it.k||'')+'</span><span class=\"ar\">'+(it.sub?'\u25B8':'')+'</span>';
+    if(it.sub){
+      var sub=buildList(it.sub,'dd mm sub');sub.style.display='none';r.appendChild(sub);
+      r.addEventListener('click',function(e){
+        e.stopPropagation();
+        [].forEach.call(dd.querySelectorAll(':scope > .mr > .sub'),function(x){if(x!==sub)x.style.display='none'});
+        sub.style.display=sub.style.display==='none'?'block':'none';
+      });
+    }else{
+      r.addEventListener('click',function(e){e.stopPropagation();closeMenu();if(it.act)it.act()});
+    }
+    dd.appendChild(r);
+  });
+  return dd;
+}
+function closeMenu(){var o=$('.mm');if(o)o.remove();[].forEach.call(document.querySelectorAll('.mi.on'),function(m){m.classList.remove('on')});openMenu=null}
 function toggleMenu(d,k){
   if(openMenu===k){closeMenu();return}
   closeMenu();openMenu=k;d.classList.add('on');
-  var dd=document.createElement('div');dd.className='dd';dd.style.left=d.offsetLeft+'px';
-  MENUS[k].forEach(function(it){
-    if(it==='-'){dd.appendChild(document.createElement('hr'));return}
-    var r=document.createElement('div');r.textContent=it;
-    r.addEventListener('click',function(e){e.stopPropagation();closeMenu();menuAct(k,it)});
-    dd.appendChild(r);
-  });
+  var dd=buildList(menuDef()[k],'dd mm');dd.style.left=d.offsetLeft+'px';
   menubar.appendChild(dd);
 }
-function menuAct(k,it){
-  if(it==='Settings')return openSettings();
-  if(it==='Exit')return confirmExit();
-  if(it==='Studio Mode')return toggleStudio();
-  if(it==='About')return modal('About OBS Studio','<div>OBS Studio 28.0.0 (64-bit, windows)</div><div style="color:var(--dim)">Fan-made web recreation of the OBS Studio interface. Not the real OBS.</div>',[['OK']]);
-  toast(NA);
-}
-document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('.dd'))closeMenu()});
+MENU_ORDER.forEach(function(k){
+  var d=document.createElement('div');d.className='mi';d.textContent=k;menubar.appendChild(d);
+  d.addEventListener('click',function(e){e.stopPropagation();toggleMenu(d,k)});
+});
+document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('.mm'))closeMenu()});
 
 /* ---------- modal ---------- */
 var shade=$('#shade');
@@ -405,7 +461,7 @@ function renderMixer(){
   var sc='<div class="scale"><span>-60</span><span>-55</span><span>-50</span><span>-45</span><span>-40</span><span>-35</span><span>-30</span><span>-25</span><span>-20</span><span>-15</span><span>-10</span><span>-5</span><span>0</span></div>';
   mixer.forEach(function(c,i){
     var d=document.createElement('div');d.className='ch';
-    d.innerHTML='<div class="top"><span>'+c.n+'</span><span class="dbv">'+db(c.v)+' dB</span></div><div class="meter"><div class="tk"></div><div class="cv" style="width:100%"></div></div>'+sc+
+    d.innerHTML='<div class="top"><span>'+c.n+'</span><span class="dbv">'+db(c.v)+' dB</span></div><div class="meter"><div class="tk"></div><div class="cv" style="width:0%"></div></div>'+sc+
       '<div class="vr"><input type="range" min="0" max="100" value="'+c.v+'"><div class="ib mu">'+ic(c.mute?'mute':'spk')+'</div><div class="ib">'+ic('dots')+'</div></div>';
     $('input',d).addEventListener('input',function(e){c.v=+e.target.value;$('.dbv',d).textContent=db(c.v)+' dB'});
     $('.mu',d).addEventListener('click',function(){c.mute=!c.mute;$('.mu',d).innerHTML=ic(c.mute?'mute':'spk')});
@@ -567,26 +623,14 @@ function openSettings(){
 setInterval(function(){
   if(streaming)tStream++;if(recording)tRec++;
   if(streaming||recording)renderControlsTimes();
-  $('#stCpu').innerHTML=ic('cpu').replace('<svg','<svg style="display:none"')+'CPU: '+(1.8+Math.random()*1.6).toFixed(1)+'%, 60.00 fps';
+  $('#stCpu').innerHTML=ic('cpu').replace('<svg','<svg style="display:none"')+'CPU: '+'2.3'+'%, 60.00 fps';
 },1000);
 function renderControlsTimes(){
   $('#stLive span').textContent='LIVE: '+hms(tStream);$('#stRec span').textContent='REC: '+hms(tRec);
 }
-setInterval(function(){
-  var cvs=document.querySelectorAll('#mixer .cv');if(!cvs.length)return;
-  mixer.forEach(function(c,i){
-    var target=0;
-    if(!c.mute&&c.v>0){
-      var base=i===0?0.45:(i===1?0.12:0);
-      target=base>0?Math.max(0,base+(Math.random()-0.5)*0.25)*(c.v/100):0;
-    }
-    c.lvl=c.lvl*0.55+target*0.45;
-    if(cvs[i])cvs[i].style.width=(100-Math.min(100,c.lvl*100))+'%';
-  });
-},100);
 
 /* ---------- boot ---------- */
-renderStatic();renderMixer();renderControls();renderAll();fit();
+renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();
 })();
 </script>
 </body>

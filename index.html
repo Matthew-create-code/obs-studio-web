@@ -153,6 +153,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 .mm .sub{position:absolute;left:100%;top:-4px;z-index:70}
 .mm hr{margin:3px 0}
 .meter{filter:brightness(.5) saturate(.85)}
+
+.layer{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
+.layer>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.canvas>.layer{object-fit:initial}
+#ctr .sbar{height:6px;margin:10px 0;touch-action:none;cursor:pointer}
+#ctr .sbar::before{content:"";position:absolute;left:0;right:0;top:-12px;bottom:-12px}
+#ctr .sbar i{pointer-events:none}
+#ctr .sel svg{width:10px;height:10px;stroke:#cfd1da;fill:none;stroke-width:2}
 </style>
 </head>
 <body>
@@ -220,6 +228,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 (function(){
 'use strict';
 var DW=900, DH=440;
+var view={portrait:false,s:1};
 var NA='Not available on the browser version';
 var $=function(s,e){return (e||document).querySelector(s)};
 var stage=$('#stage'), splash=$('#splash');
@@ -280,7 +289,7 @@ function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp
 function fit(){
   var W=window.innerWidth,H=window.innerHeight,portrait=H>W;
   var aw=portrait?H:W, ah=portrait?W:H;
-  var s=Math.min(aw/DW,ah/DH);
+  var s=Math.min(aw/DW,ah/DH);view.portrait=portrait;view.s=s;
   stage.style.transform='translate(-50%,-50%) '+(portrait?'rotate(90deg) ':'')+'scale('+s+')';
 }
 window.addEventListener('resize',fit);
@@ -312,14 +321,15 @@ function menuDef(){
   var link=function(u){return function(){window.open(u,'_blank','noopener')}};
   var dock=function(l,k){return M(l,{chk:st.docks[k],act:function(){st.docks[k]=!st.docks[k];applyLayout()}})};
   var tf=function(l,k){return M(l,{k:k,act:NAF})};
+  var mv=function(l,k,m){return M(l,{k:k,act:function(){moveSrcTo(m)}})};
   var prof=function(){return [M('New',{act:NAF}),M('Duplicate',{act:NAF}),M('Rename',{act:NAF}),M('Remove',{act:NAF}),'-',M('Import',{act:NAF}),M('Export',{act:NAF})]};
   var D={};
   D['File']=[M('Show Recordings',{act:NAF}),M('Remux Recordings',{act:NAF}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:NAF}),M('Show Profile Folder',{act:NAF}),'-',M('Exit',{act:confirmExit})];
   D['Edit']=[M('Undo',{k:'Ctrl+Z',dis:1}),M('Redo',{k:'Ctrl+Y',dis:1}),'-',
-    M('Copy',{k:'Ctrl+C',dis:!hasS}),M('Paste (Reference)',{k:'Ctrl+V',dis:1}),M('Paste (Duplicate)',{dis:1}),'-',
+    M('Copy',{k:'Ctrl+C',dis:!hasS,act:function(){clip=JSON.parse(JSON.stringify(scenes[selScene].sources[selSrc]))}}),M('Paste (Reference)',{k:'Ctrl+V',dis:!clip,act:pasteSrc}),M('Paste (Duplicate)',{dis:!clip,act:pasteSrc}),'-',
     M('Copy Filters',{dis:!hasS}),M('Paste Filters',{dis:1}),'-',
     M('Transform',{dis:!hasS,sub:[tf('Edit Transform...','Ctrl+E'),tf('Reset Transform','Ctrl+R'),'-',tf('Rotate 90 degrees CW'),tf('Rotate 90 degrees CCW'),tf('Rotate 180 degrees'),'-',tf('Flip Horizontal'),tf('Flip Vertical'),'-',tf('Fit to screen','Ctrl+F'),tf('Stretch to screen','Ctrl+S'),tf('Center to screen','Ctrl+D'),tf('Vertical center'),tf('Horizontal center')]}),
-    M('Order',{dis:!hasS,sub:[tf('Move Up','Ctrl+Up'),tf('Move Down','Ctrl+Down'),tf('Move to Top','Ctrl+Home'),tf('Move to Bottom','Ctrl+End')]}),
+    M('Order',{dis:!hasS,sub:[mv('Move Up','Ctrl+Up','up'),mv('Move Down','Ctrl+Down','down'),mv('Move to Top','Ctrl+Home','top'),mv('Move to Bottom','Ctrl+End','bottom')]}),
     M('Preview Scaling',{sub:[M('Scale to Window',{chk:true,act:NAF}),M('Canvas (1920x1080, 16:9)',{act:NAF}),M('Output (1280x720, 16:9)',{act:NAF})]}),
     M('Lock Preview',{chk:st.lockPrev,act:function(){st.lockPrev=!st.lockPrev}}),'-',
     M('Advanced Audio Properties',{act:NAF})];
@@ -395,44 +405,122 @@ function modal(title,body,btns,onOk){
 function closeModal(){shade.style.display='none';shade.innerHTML=''}
 
 /* ---------- render ---------- */
+var tVal=0, animating=false, tA=null, tB=null, transCur='Luma Wipe', clip=null;
+function layerEl(scene){
+  var l=document.createElement('div');l.className='layer';
+  scene.sources.forEach(function(s){
+    if(!s.vis)return;
+    if(s.type==='Color Source'){var d=document.createElement('div');d.style.background=s.color;l.appendChild(d)}
+    else if(s.type==='Video Capture Device'&&cam){var v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;v.srcObject=cam;l.appendChild(v)}
+  });
+  return l;
+}
+function applyT(){
+  if(!tA||!tB)return;
+  var t=tVal,ty=transCur;
+  tA.style.cssText='';tB.style.cssText='';
+  tB.style.visibility=t>0?'visible':'hidden';
+  if(ty==='Cut'){tB.style.opacity=t>=0.5?1:0;tA.style.opacity=t>=0.5?0:1}
+  else if(ty==='Fade to Color'){tA.style.opacity=Math.max(0,1-t*2);tB.style.opacity=Math.max(0,t*2-1)}
+  else if(ty==='Swipe'){tB.style.transform='translateX('+((1-t)*100)+'%)'}
+  else if(ty==='Slide'){tA.style.transform='translateX('+(-t*100)+'%)';tB.style.transform='translateX('+((1-t)*100)+'%)'}
+  else if(ty==='Luma Wipe'){tB.style.clipPath='inset(0 '+((1-t)*100)+'% 0 0)'}
+  else{tB.style.opacity=t}
+  var th=document.querySelector('#ctr .sbar i');if(th)th.style.left='calc((100% - 6px) * '+t+')';
+}
+function commitTransition(){progScene=selScene;tVal=0;animating=false;renderPreview()}
+function startTransition(type,dur){
+  if(animating||selScene===progScene)return;
+  transCur=type;
+  if(type==='Cut'||dur<=0){commitTransition();return}
+  animating=true;var t0=performance.now(),ts=tVal;
+  renderPreview();
+  (function step(now){
+    var p=Math.min(1,(now-t0)/dur);tVal=ts+(1-ts)*p;applyT();
+    if(p<1)requestAnimationFrame(step);else commitTransition();
+  })(t0);
+}
+function pickScene(i){
+  if(animating)return;
+  var changed=i!==selScene;selSrc=-1;
+  if(!studio&&changed){
+    selScene=i;tVal=0;renderScenes();renderSources();startTransition(transType,duration);
+    if(!animating){renderAll()}
+  }else{
+    if(changed)tVal=0;
+    selScene=i;renderAll();
+  }
+}
 function renderPreview(){
   var pv=$('#pv');pv.innerHTML='';pv.className=studio?'studio':'';
   $('#main').className=studio?'studio':'';
-  function pane(label,scene){
+  if(selScene>=scenes.length)selScene=scenes.length-1;
+  if(progScene>=scenes.length)progScene=selScene;
+  if(!studio&&!animating){progScene=selScene;tVal=0}
+  function mk(label,layers){
     var p=document.createElement('div');p.className='pane';
-    p.innerHTML='<div class="ph">'+label+': '+esc(scene.name)+'</div><div class="box"><div class="canvas"></div></div>';
-    var c=$('.canvas',p);
-    scene.sources.forEach(function(s){
-      if(!s.vis)return;
-      if(s.type==='Color Source'){var d=document.createElement('div');d.style.background=s.color;c.appendChild(d)}
-      else if(s.type==='Video Capture Device'&&cam){var v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;v.srcObject=cam;c.appendChild(v)}
-    });
+    p.innerHTML='<div class="ph">'+label+(label?': ':'')+esc(label==='Preview'?scenes[selScene].name:scenes[progScene].name)+'</div><div class="box"><div class="canvas"></div></div>';
+    var c=$('.canvas',p);layers.forEach(function(l){c.appendChild(l)});
     return p;
   }
+  var A=layerEl(scenes[progScene]),B=layerEl(scenes[selScene]);
+  tA=A;tB=B;
   if(studio){
-    pv.appendChild(pane('Preview',scenes[selScene]));
+    pv.appendChild(mk('Preview',[layerEl(scenes[selScene])]));
     var ctr=document.createElement('div');ctr.id='ctr';
-    ctr.innerHTML='<div class="row"><div class="b" id="cTr">Transition</div><div class="b sm">\u22EE</div></div>'+
-      '<div class="row"><div class="b" style="text-align:left;padding-left:6px">Quick Transitions</div><div class="b sm">+</div></div>'+
-      '<div class="sel" id="q1">Fade (300ms)</div>'+
-      '<div class="sel" id="q2">Cut</div>'+
-      '<div class="sel" id="q3">Fade (300ms)</div>'+
+    ctr.innerHTML='<div class="row"><div class="b" id="cTr">Transition</div><div class="b sm" id="cTm">\u22EE</div></div>'+
+      '<div class="row"><div class="b" style="text-align:left;padding-left:6px">Quick Transitions</div><div class="b sm" id="cTp">+</div></div>'+
+      '<div class="sel" data-t="Cut" data-d="0"><span>Cut</span>'+ic('chev')+'</div>'+
+      '<div class="sel" data-t="Fade" data-d="300"><span>Fade (300ms)</span>'+ic('chev')+'</div>'+
+      '<div class="sel" data-t="Fade" data-d="300"><span>Fade (300ms)</span>'+ic('chev')+'</div>'+
       '<div class="sbar"><i></i></div>';
     pv.appendChild(ctr);
-    pv.appendChild(pane('Program',scenes[progScene]));
-    $('#cTr',ctr).addEventListener('click',function(){progScene=selScene;renderPreview();toast('Transition: '+transType)});
-    ctr.querySelectorAll('.sel').forEach(function(q){q.addEventListener('click',function(){progScene=selScene;renderPreview()})});
+    pv.appendChild(mk('Program',[A,B]));
+    $('#cTr',ctr).addEventListener('click',function(){startTransition(transType,duration)});
+    $('#cTm',ctr).addEventListener('click',function(){toast(NA)});
+    $('#cTp',ctr).addEventListener('click',function(){toast(NA)});
+    [].forEach.call(ctr.querySelectorAll('.sel'),function(q){q.addEventListener('click',function(){startTransition(q.getAttribute('data-t'),+q.getAttribute('data-d'))})});
+    var bar=$('.sbar',ctr),drag=null;
+    var cl=function(v){return Math.max(0,Math.min(1,v))};
+    bar.addEventListener('pointerdown',function(e){
+      if(animating||selScene===progScene){if(selScene===progScene)toast('Select a different scene in Preview first');return}
+      try{bar.setPointerCapture(e.pointerId)}catch(x){}
+      var t0=cl(e.offsetX/bar.offsetWidth);
+      drag={x:e.clientX,y:e.clientY,t0:t0};transCur=transType;tVal=t0;applyT();e.preventDefault();
+    });
+    bar.addEventListener('pointermove',function(e){
+      if(!drag)return;
+      var d=(view.portrait?(e.clientY-drag.y):(e.clientX-drag.x))/view.s;
+      tVal=cl(drag.t0+d/bar.offsetWidth);applyT();
+    });
+    var end=function(){
+      if(!drag)return;drag=null;
+      if(tVal>=0.98)commitTransition();
+    };
+    bar.addEventListener('pointerup',end);bar.addEventListener('pointercancel',end);
   }else{
-    progScene=selScene;
-    pv.appendChild(pane('',scenes[selScene]));
+    pv.appendChild(mk('',[A,B]));
   }
+  applyT();
+}
+function pasteSrc(){
+  if(!clip)return;
+  var s=JSON.parse(JSON.stringify(clip)),a=scenes[selScene].sources,names=a.map(function(x){return x.name}),base=s.name,n=1;
+  while(names.indexOf(s.name)>-1){n++;s.name=base+' '+n}
+  a.unshift(s);selSrc=0;renderAll();
+}
+function moveSrcTo(mode){
+  var a=scenes[selScene].sources;if(selSrc<0)return;
+  var s=a.splice(selSrc,1)[0];
+  var ni=mode==='up'?Math.max(0,selSrc-1):mode==='down'?Math.min(a.length,selSrc+1):mode==='top'?0:a.length;
+  a.splice(ni,0,s);selSrc=ni;renderAll();
 }
 function renderScenes(){
   var l=$('#sceneList');l.innerHTML='';
   scenes.forEach(function(s,i){
     var r=document.createElement('div');r.className='row-i'+(i===selScene?' sel':'');
     r.innerHTML='<span class="t">'+esc(s.name)+'</span>';
-    r.addEventListener('click',function(){selScene=i;selSrc=-1;renderAll()});
+    r.addEventListener('click',function(){pickScene(i)});
     l.appendChild(r);
   });
 }
@@ -583,7 +671,7 @@ $('#bRec').addEventListener('click',function(){
 $('#bVcam').addEventListener('click',function(){
   toast(NA);return;vcam=!vcam;toast(vcam?'Virtual camera started':'Virtual camera stopped');renderControls()});
 $('#bVset').addEventListener('click',function(){toast(NA)});
-function toggleStudio(){studio=!studio;progScene=selScene;renderControls();renderPreview()}
+function toggleStudio(){if(animating)return;studio=!studio;progScene=selScene;tVal=0;renderControls();renderPreview()}
 $('#bStudio').addEventListener('click',toggleStudio);
 $('#bSet').addEventListener('click',openSettings);
 $('#bExit').addEventListener('click',confirmExit);

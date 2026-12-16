@@ -208,6 +208,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 (function(){
 'use strict';
 var DW=900, DH=440;
+var NA='Not available on the browser version';
 var $=function(s,e){return (e||document).querySelector(s)};
 var stage=$('#stage'), splash=$('#splash');
 
@@ -248,10 +249,7 @@ var TYPE_ICON={'Audio Input Capture':'mic','Audio Output Capture':'spk','Browser
 
 /* ---------- state ---------- */
 function S(name,type,extra){var o={name:name,type:type,vis:true,lock:false,color:'#6a35d9'};if(extra)for(var k in extra)o[k]=extra[k];return o}
-var scenes=[
- {name:'Scene',sources:[S('Image','Image'),S('Window Capture','Window Capture'),S('Video','Video'),S('Browser','Browser'),S('Color Source','Color Source')]},
- {name:'Starting Soon',sources:[]},{name:'Be Right Back',sources:[]},{name:'Just Chatting',sources:[]},{name:'Game Only',sources:[]}
-];
+var scenes=[{name:'Scene',sources:[]}];
 var selScene=0, progScene=0, selSrc=-1, studio=false;
 var streaming=false, recording=false, vcam=false, tStream=0, tRec=0;
 var transType='Luma Wipe', duration=3000;
@@ -318,7 +316,7 @@ function menuAct(k,it){
   if(it==='Exit')return confirmExit();
   if(it==='Studio Mode')return toggleStudio();
   if(it==='About')return modal('About OBS Studio','<div>OBS Studio 28.0.0 (64-bit, windows)</div><div style="color:var(--dim)">Fan-made web recreation of the OBS Studio interface. Not the real OBS.</div>',[['OK']]);
-  toast(it+' is not available in the web version');
+  toast(NA);
 }
 document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('.dd'))closeMenu()});
 
@@ -459,6 +457,7 @@ $('#soAdd').addEventListener('click',function(){
   var body='<div>Add Source</div><div class="list" id="tl">'+SRC_TYPES.map(function(t){return '<div data-t="'+t+'">'+t+'</div>'}).join('')+'</div>';
   var m=modal('Add Source',body,[['OK',function(m){
     if(!chosen){toast('Pick a source type first');return false}
+    if(chosen!=='Color Source'&&chosen!=='Video Capture Device'){toast(NA);return false}
     var nm=chosen;var n=1,names=scenes[selScene].sources.map(function(s){return s.name});
     while(names.indexOf(nm)>-1){n++;nm=chosen+' '+n}
     setTimeout(function(){ask('Create/Select Source','Please enter the name of the source',nm,function(v){addSource(chosen,v)})},0);
@@ -493,11 +492,11 @@ $('#bProps').addEventListener('click',showProps);
 $('#bFilt').addEventListener('click',function(){var s=scenes[selScene].sources[selSrc];if(!s)return;modal('Filters for \u2018'+esc(s.name)+'\u2019','<div class="fr"><b>Audio/Video Filters</b></div><div class="list" style="height:90px"></div>',[['Close']])});
 $('#soUp').addEventListener('click',function(){var a=scenes[selScene].sources;if(selSrc>0){var t=a[selSrc];a[selSrc]=a[selSrc-1];a[selSrc-1]=t;selSrc--;renderAll()}});
 $('#soDn').addEventListener('click',function(){var a=scenes[selScene].sources;if(selSrc>-1&&selSrc<a.length-1){var t=a[selSrc];a[selSrc]=a[selSrc+1];a[selSrc+1]=t;selSrc++;renderAll()}});
-$('#auSet').addEventListener('click',function(){toast('Advanced Audio Properties is not available in the web version')});
-$('#auDots').addEventListener('click',function(){toast('Mixer options are not available in the web version')});
-$('#trAdd').addEventListener('click',function(){toast('Custom transitions are not available in the web version')});
+$('#auSet').addEventListener('click',function(){toast(NA)});
+$('#auDots').addEventListener('click',function(){toast(NA)});
+$('#trAdd').addEventListener('click',function(){toast(NA)});
 $('#trDel').addEventListener('click',function(){toast('Built-in transitions can\u2019t be removed')});
-$('#trDots').addEventListener('click',function(){toast('Transition properties are not available in the web version')});
+$('#trDots').addEventListener('click',function(){toast(NA)});
 
 /* transitions */
 var TRANS=['Cut','Fade','Swipe','Slide','Stinger','Fade to Color','Luma Wipe'];
@@ -517,6 +516,7 @@ $('#durDn').addEventListener('click',function(){setDur(duration-50)});
 
 /* controls */
 $('#bStream').addEventListener('click',function(){
+  toast(NA);return;
   if(!streaming){streaming=true;tStream=0;toast('Streaming started (demo - nothing is sent anywhere)')}else{streaming=false;toast('Streaming stopped')}
   renderControls();
 });
@@ -524,14 +524,15 @@ $('#bRec').addEventListener('click',function(){
   if(!recording){recording=true;tRec=0;toast('Recording started')}else{recording=false;toast('Recording stopped')}
   renderControls();
 });
-$('#bVcam').addEventListener('click',function(){vcam=!vcam;toast(vcam?'Virtual camera started':'Virtual camera stopped');renderControls()});
-$('#bVset').addEventListener('click',function(){toast('Virtual camera settings are not available in the web version')});
+$('#bVcam').addEventListener('click',function(){
+  toast(NA);return;vcam=!vcam;toast(vcam?'Virtual camera started':'Virtual camera stopped');renderControls()});
+$('#bVset').addEventListener('click',function(){toast(NA)});
 function toggleStudio(){studio=!studio;progScene=selScene;renderControls();renderPreview()}
 $('#bStudio').addEventListener('click',toggleStudio);
 $('#bSet').addEventListener('click',openSettings);
 $('#bExit').addEventListener('click',confirmExit);
 $('#wX').addEventListener('click',confirmExit);
-$('#wMin').addEventListener('click',function(){toast('Minimize is not available in the web version')});
+$('#wMin').addEventListener('click',function(){toast(NA)});
 $('#wMax').addEventListener('click',function(){
   var d=document.documentElement;
   if(document.fullscreenElement){document.exitFullscreen&&document.exitFullscreen()}else{try{var p=d.requestFullscreen&&d.requestFullscreen();if(p&&p.catch)p.catch(function(){})}catch(e){}}

@@ -3,12 +3,15 @@ package com.obsstudioweb.app;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.hardware.display.DisplayManager;
+import android.graphics.PixelFormat;
 import android.hardware.display.VirtualDisplay;
+import android.media.ImageReader;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
@@ -41,9 +44,11 @@ public class ScreenRecordService extends Service {
     public static volatile boolean running = false;
     public static Cb startCb;
     public static Cb stopCb;
+    public static Cb stopListener;
 
     private MediaProjection projection;
     private MediaRecorder recorder;
+    private ImageReader imageReader;
     private VirtualDisplay display;
     private ParcelFileDescriptor pfd;
     private Uri outUri;
@@ -67,7 +72,7 @@ public class ScreenRecordService extends Service {
         return START_NOT_STICKY;
     }
 
-    private Notification buildNotification() {
+    private Notification buildNotification(boolean share) {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch =
                 new NotificationChannel(CHANNEL, "Screen recording", NotificationManager.IMPORTANCE_LOW);
@@ -77,16 +82,22 @@ public class ScreenRecordService extends Service {
             ? new Notification.Builder(this, CHANNEL)
             : new Notification.Builder(this);
         b.setContentTitle("OBS Studio")
-            .setContentText("Recording your screen")
+            .setContentText(share ? "Sharing your screen" : "Recording your screen")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setOngoing(true);
+        Intent si = new Intent(this, ScreenRecordService.class);
+        si.setAction(ACTION_STOP);
+        PendingIntent pi = PendingIntent.getService(this, 0, si,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+        b.addAction(android.R.drawable.ic_delete, "Stop", pi);
         return b.build();
     }
 
     private void startRecording(Intent intent) {
         final boolean mic = intent.getBooleanExtra("mic", false);
         try {
-            Notification n = buildNotification();
+            final boolean share = intent.getBooleanExtra("share", false);
+            Notification n = buildNotification(share);
             if (Build.VERSION.SDK_INT >= 29) {
                 int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
                 if (mic && Build.VERSION.SDK_INT >= 30) {
@@ -115,6 +126,20 @@ public class ScreenRecordService extends Service {
             float sc = Math.min(1f, 1920f / Math.max(dm.widthPixels, dm.heightPixels));
             int w = ((int) (dm.widthPixels * sc)) / 2 * 2;
             int h = ((int) (dm.heightPixels * sc)) / 2 * 2;
+
+            if (share) {
+                imageReader = ImageReader.newInstance(320, 180, PixelFormat.RGBA_8888, 2);
+                display = projection.createVirtualDisplay(
+                    "OBS-share", 320, 180, dm.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.getSurface(), null, null);
+                running = true;
+                if (startCb != null) {
+                    startCb.ok("");
+                    startCb = null;
+                }
+                return;
+            }
 
             recorder = new MediaRecorder();
             if (mic) recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
@@ -178,6 +203,8 @@ public class ScreenRecordService extends Service {
     private void cleanup() {
         try { if (display != null) display.release(); } catch (Exception e) { }
         try { if (recorder != null) recorder.release(); } catch (Exception e) { }
+        try { if (imageReader != null) imageReader.close(); } catch (Exception e) { }
+        imageReader = null;
         try { if (projection != null) projection.stop(); } catch (Exception e) { }
         try { if (pfd != null) pfd.close(); } catch (Exception e) { }
         display = null;
@@ -212,6 +239,8 @@ public class ScreenRecordService extends Service {
         if (stopCb != null) {
             stopCb.ok(result);
             stopCb = null;
+        } else if (stopListener != null) {
+            stopListener.ok(result);
         }
     }
 }

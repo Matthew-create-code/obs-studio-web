@@ -23,6 +23,21 @@ import com.getcapacitor.annotation.PermissionCallback;
 )
 public class ScreenRecorderPlugin extends Plugin {
 
+    @Override
+    public void load() {
+        ScreenRecordService.stopListener = new ScreenRecordService.Cb() {
+            @Override
+            public void ok(String uri) {
+                JSObject o = new JSObject();
+                o.put("uri", uri == null ? "" : uri);
+                notifyListeners("stopped", o);
+            }
+
+            @Override
+            public void fail(String m) { }
+        };
+    }
+
     @PluginMethod
     public void start(PluginCall call) {
         if (ScreenRecordService.running) {
@@ -78,6 +93,7 @@ public class ScreenRecorderPlugin extends Plugin {
         i.putExtra("code", result.getResultCode());
         i.putExtra("data", result.getData());
         i.putExtra("mic", mic);
+        i.putExtra("share", call.getBoolean("share", false));
         ContextCompat.startForegroundService(getContext(), i);
     }
 

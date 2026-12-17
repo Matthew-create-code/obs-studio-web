@@ -670,10 +670,7 @@ $('#bStream').addEventListener('click',function(){
   if(!streaming){streaming=true;tStream=0;toast('Streaming started (demo - nothing is sent anywhere)')}else{streaming=false;toast('Streaming stopped')}
   renderControls();
 });
-$('#bRec').addEventListener('click',function(){
-  if(!recording){recording=true;tRec=0;toast('Recording started')}else{recording=false;toast('Recording stopped')}
-  renderControls();
-});
+$('#bRec').addEventListener('click',recClick);
 $('#bVcam').addEventListener('click',function(){
   toast(NA);return;vcam=!vcam;toast(vcam?'Virtual camera started':'Virtual camera stopped');renderControls()});
 $('#bVset').addEventListener('click',function(){toast(NA)});
@@ -787,6 +784,7 @@ function askPerms(){
     '<div>OBS Studio needs your permission to work fully:</div>'+
     '<div class="fr"><b>Camera</b><span>Video Capture Device</span></div>'+
     '<div class="fr"><b>Microphone</b><span>Mic/Aux audio meter</span></div>'+
+    '<div class="fr"><b>Screen recording</b><span>asked when you tap Start Recording</span></div>'+
     '<div style="color:var(--dim)">Nothing is recorded or sent anywhere.</div>',
     [['Allow',function(){
       markAsked();
@@ -839,6 +837,7 @@ function signIn(platform,pick){
     modal('Sign in unavailable','<div>Google sign-in isn\u2019t set up for this app yet.</div><div style="color:var(--dim)">The app owner needs to add a Google Client ID in config.js.</div>',[['OK']]);
     return;
   }
+  if(isNative()){nativeSignIn(platform);return}
   loadGsi().then(function(){
     var scope='openid profile email'+(platform==='YouTube'?' https://www.googleapis.com/auth/youtube.readonly':'');
     var tc=google.accounts.oauth2.initTokenClient({
@@ -883,6 +882,65 @@ function confirmAccount(platform,token,p){
      ['Not me',function(){revoke(token);signIn(platform,true)}]]);
   if(p.pic){var im=document.createElement('img');im.referrerPolicy='no-referrer';im.style.cssText='width:100%;height:100%;object-fit:cover';im.src=p.pic;$('#av',m).appendChild(im)}
 }
+
+/* ---------- Android app (native) + screen recording ---------- */
+function isNative(){try{return !!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())}catch(e){return false}}
+function nativePlugin(n){try{return window.Capacitor.Plugins&&window.Capacitor.Plugins[n]}catch(e){return null}}
+var webRec=null,webChunks=[];
+function recClick(){
+  if(recording){stopRec();return}
+  var sr=isNative()&&nativePlugin('ScreenRecorder');
+  if(sr){
+    sr.start({mic:true}).then(function(){recording=true;tRec=0;renderControls();toast('Recording your whole screen')}).catch(function(){toast('Screen recording was cancelled')});
+    return;
+  }
+  var desktop=!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  if(desktop&&navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia&&window.MediaRecorder){
+    navigator.mediaDevices.getDisplayMedia({video:true,audio:true}).then(function(stream){
+      webChunks=[];webRec=new MediaRecorder(stream);
+      webRec.ondataavailable=function(e){if(e.data&&e.data.size)webChunks.push(e.data)};
+      webRec.onstop=function(){
+        stream.getTracks().forEach(function(t){t.stop()});
+        var blob=new Blob(webChunks,{type:'video/webm'}),a=document.createElement('a');
+        a.href=URL.createObjectURL(blob);a.download='OBS-recording.webm';document.body.appendChild(a);a.click();a.remove();
+        recording=false;webRec=null;renderControls();toast('Recording saved to your downloads');
+      };
+      stream.getVideoTracks()[0].onended=function(){if(recording)stopRec()};
+      webRec.start();recording=true;tRec=0;renderControls();toast('Recording started');
+    }).catch(function(){toast('Screen recording was cancelled')});
+    return;
+  }
+  toast(NA);
+}
+function stopRec(){
+  var sr=isNative()&&nativePlugin('ScreenRecorder');
+  if(sr){
+    sr.stop().then(function(){recording=false;renderControls();toast('Saved to Movies/OBS Studio')}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
+  }else if(webRec){
+    try{webRec.stop()}catch(e){recording=false;renderControls()}
+  }else{recording=false;renderControls()}
+}
+var pendingAuth=null;
+function nativeSignIn(platform){
+  var B=nativePlugin('Browser');
+  if(!B){toast(NA);return}
+  var state=Math.random().toString(36).slice(2)+Date.now().toString(36);
+  pendingAuth={platform:platform,state:state};
+  var redirect=location.origin+location.pathname.replace(/[^\/]*$/,'')+'oauth.html';
+  var scope='openid profile email'+(platform==='YouTube'?' https://www.googleapis.com/auth/youtube.readonly':'');
+  var url='https://accounts.google.com/o/oauth2/v2/auth?client_id='+encodeURIComponent(gClientId())+'&redirect_uri='+encodeURIComponent(redirect)+'&response_type=token&scope='+encodeURIComponent(scope)+'&state='+state+'&prompt=select_account';
+  B.open({url:url});
+}
+function handleAuthUrl(u){
+  if(!pendingAuth||!u||u.indexOf('obsstudio://')!==0)return;
+  var q=u.split('#')[1]||u.split('?')[1]||'',p={};
+  q.split('&').forEach(function(kv){var i=kv.indexOf('=');if(i>0)p[decodeURIComponent(kv.slice(0,i))]=decodeURIComponent(kv.slice(i+1))});
+  var pa=pendingAuth;pendingAuth=null;
+  try{nativePlugin('Browser').close()}catch(e){}
+  if(p.state!==pa.state||!p.access_token){toast('Sign-in cancelled');return}
+  fetchProfile(pa.platform,p.access_token);
+}
+if(isNative()&&nativePlugin('App')){nativePlugin('App').addListener('appUrlOpen',function(ev){handleAuthUrl(ev.url)})}
 
 /* ---------- boot ---------- */
 renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();

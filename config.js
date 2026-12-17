@@ -1,3 +1,2 @@
-// Paste your Google OAuth Web Client ID between the quotes (Google Cloud Console > APIs & Services > Credentials).
-// Client IDs are public, so it is safe to commit this file.
-window.OBS_CONFIG = { googleClientId: '' };
+// Google OAuth Web Client ID (public, safe to commit).
+window.OBS_CONFIG = { googleClientId: '1085235274928-bn95u708l5ikegr755o5b9glec80stta.apps.googleusercontent.com' };

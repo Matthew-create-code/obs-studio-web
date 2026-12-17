@@ -828,7 +828,7 @@ function liveOptions(){
   var m=modal('Go Live','<div>You can\u2019t go live unless you sign in to your account.</div>'+
     '<div class="list" id="gl"><div data-p="YouTube">\u25B6  YouTube</div><div data-p="TikTok">\u266A  TikTok</div></div>',[['Cancel']]);
   [].forEach.call(m.querySelectorAll('#gl div'),function(d){
-    d.addEventListener('click',function(){var p=d.getAttribute('data-p');closeModal();signIn(p,false)});
+    d.addEventListener('click',function(){var p=d.getAttribute('data-p');closeModal();if(p==='TikTok'){tiktokChoice()}else{signIn(p,false)}});
   });
 }
 function signIn(platform,pick){
@@ -881,6 +881,38 @@ function confirmAccount(platform,token,p){
     [['Yes, that\u2019s me',function(){revoke(token);saveAccount({platform:platform,name:p.name,user:p.user});startLive()}],
      ['Not me',function(){revoke(token);signIn(platform,true)}]]);
   if(p.pic){var im=document.createElement('img');im.referrerPolicy='no-referrer';im.style.cssText='width:100%;height:100%;object-fit:cover';im.src=p.pic;$('#av',m).appendChild(im)}
+}
+
+/* ---------- TikTok: username or Gmail ---------- */
+function tiktokChoice(){
+  var m=modal('TikTok','<div>How do you want to sign in to TikTok?</div><div class="list" id="tk"><div data-m="user">Username</div><div data-m="gmail">Gmail</div></div>',[['Cancel']]);
+  [].forEach.call(m.querySelectorAll('#tk div'),function(d){
+    d.addEventListener('click',function(){
+      var k=d.getAttribute('data-m');closeModal();
+      if(k==='user'){tiktokUsername()}else{signIn('TikTok',false)}
+    });
+  });
+}
+function tiktokUsername(){
+  modal('TikTok username',
+    '<div>Enter your TikTok username</div><input type="text" id="tu" placeholder="@username" autocapitalize="none" autocomplete="off" autocorrect="off">'+
+    '<div>Display name (optional)</div><input type="text" id="tn" placeholder="Your name" autocomplete="off">',
+    [['Continue',function(m){
+      var u=$('#tu',m).value.trim().replace(/^@+/,'');
+      if(!/^[A-Za-z0-9_.]{2,24}$/.test(u)){toast('Enter a valid TikTok username');return false}
+      var n=$('#tn',m).value.trim()||u;
+      setTimeout(function(){confirmTikTok(u,n)},0);
+    }],['Back',function(){setTimeout(tiktokChoice,0)}]]);
+}
+function confirmTikTok(u,n){
+  modal('Confirm your account',
+    '<div>Is this the account you want to go live with?</div>'+
+    '<div class="fr"><b>Platform</b><span class="v">TikTok</span></div>'+
+    '<div class="fr"><b>Display name</b><span class="v">'+esc(n)+'</span></div>'+
+    '<div class="fr"><b>Username</b><span class="v">@'+esc(u)+'</span></div>'+
+    '<div style="color:var(--dim)">Not verified. TikTok usernames can\u2019t be checked without TikTok\u2019s own login, so make sure it\u2019s really yours.</div>',
+    [['Yes, that\u2019s me',function(){saveAccount({platform:'TikTok',name:n,user:'@'+u});startLive()}],
+     ['Not me',function(){setTimeout(tiktokUsername,0)}]]);
 }
 
 /* ---------- Android app (native) + screen recording ---------- */

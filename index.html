@@ -229,6 +229,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
   <div id="toast"></div>
 </div>
 
+<script src="config.js"></script>
 <script>
 (function(){
 'use strict';
@@ -304,7 +305,7 @@ function openApp(){
   var d=document.documentElement;
   try{var r=d.requestFullscreen||d.webkitRequestFullscreen;if(r){var p=r.call(d);if(p&&p.catch)p.catch(function(){})}}catch(e){}
   try{if(screen.orientation&&screen.orientation.lock){screen.orientation.lock('landscape').catch(function(){})}}catch(e){}
-  splash.style.display='none';stage.style.display='flex';fit();setTimeout(fit,250);
+  splash.style.display='none';stage.style.display='flex';fit();setTimeout(fit,250);afterOpen();
 }
 $('#openBtn').addEventListener('click',openApp);
 
@@ -665,7 +666,7 @@ $('#durDn').addEventListener('click',function(){setDur(duration-50)});
 
 /* controls */
 $('#bStream').addEventListener('click',function(){
-  toast(NA);return;
+  goLiveClick();return;
   if(!streaming){streaming=true;tStream=0;toast('Streaming started (demo - nothing is sent anywhere)')}else{streaming=false;toast('Streaming stopped')}
   renderControls();
 });
@@ -696,8 +697,8 @@ function confirmExit(){
 
 /* settings */
 var SET_PAGES={
- General:[['Language','English'],['Theme','Yami (Default)'],['Output','Show confirmation dialog when starting streams']],
- Stream:[['Service','Custom...'],['Server',''],['Stream Key','']],
+ General:[['Language','English'],['Theme','Yami (Default)'],['Camera & microphone','Allow...',function(){closeModal();askPerms()}]],
+ Stream:null,
  Output:[['Output Mode','Simple'],['Video Bitrate','2500 Kbps'],['Encoder','Software (x264)'],['Recording Format','mkv']],
  Audio:[['Sample Rate','48 kHz'],['Channels','Stereo'],['Desktop Audio','Default'],['Mic/Auxiliary Audio','Default']],
  Video:[['Base (Canvas) Resolution','1920x1080'],['Output (Scaled) Resolution','1280x720'],['FPS','60']],
@@ -707,7 +708,28 @@ var SET_PAGES={
 function openSettings(){
   var nav=Object.keys(SET_PAGES).map(function(k,i){return '<div data-k="'+k+'" class="'+(i?'':'sel')+'">'+k+'</div>'}).join('');
   var m=modal('Settings','<div class="sg"><div class="nav" id="sn">'+nav+'</div><div class="pg" id="sp"></div></div>',[['OK'],['Cancel'],['Apply']]);
-  function page(k){$('#sp',m).innerHTML=SET_PAGES[k].map(function(r){return '<div class="fr"><b>'+r[0]+'</b><span class="v">'+(r[1]||'&nbsp;')+'</span></div>'}).join('')}
+  function row(a,b,act){
+    var d=document.createElement('div');d.className='fr';
+    var l=document.createElement('b');l.textContent=a;
+    var v=document.createElement('span');v.className='v';v.textContent=b||'\u00a0';
+    if(act){v.style.background='var(--sel)';v.addEventListener('click',act)}
+    d.appendChild(l);d.appendChild(v);return d;
+  }
+  function page(k){
+    var p=$('#sp',m);p.innerHTML='';
+    if(k==='Stream'){
+      if(account){
+        p.appendChild(row('Service',account.platform));
+        p.appendChild(row('Account',account.name+(account.user?' ('+account.user+')':'')));
+        p.appendChild(row('Sign out','Disconnect',function(){saveAccount(null);toast('Account disconnected');page('Stream')}));
+      }else{
+        p.appendChild(row('Service','Not signed in'));
+        p.appendChild(row('Account','Sign in...',function(){closeModal();liveOptions()}));
+      }
+      return;
+    }
+    SET_PAGES[k].forEach(function(r){p.appendChild(row(r[0],r[1],r[2]))});
+  }
   page('General');
   [].forEach.call(m.querySelectorAll('#sn div'),function(d){d.addEventListener('click',function(){[].forEach.call(m.querySelectorAll('#sn div'),function(x){x.classList.remove('sel')});d.classList.add('sel');page(d.getAttribute('data-k'))})});
 }
@@ -720,6 +742,146 @@ setInterval(function(){
 },1000);
 function renderControlsTimes(){
   $('#stLive span').textContent='LIVE: '+hms(tStream);$('#stRec span').textContent='REC: '+hms(tRec);
+}
+
+/* ---------- permissions, mic meter, sign-in, go live ---------- */
+var account=null;try{account=JSON.parse(localStorage.getItem('obs_account')||'null')}catch(e){}
+function saveAccount(a){account=a;try{if(a)localStorage.setItem('obs_account',JSON.stringify(a));else localStorage.removeItem('obs_account')}catch(e){}}
+function gClientId(){return (window.OBS_CONFIG&&window.OBS_CONFIG.googleClientId)||''}
+
+var micStream=null,actx=null,micAn=null,micData=null,micLvl=0,wl=null;
+function setupMeter(s){
+  try{
+    actx=new (window.AudioContext||window.webkitAudioContext)();
+    var node=actx.createMediaStreamSource(s);
+    micAn=actx.createAnalyser();micAn.fftSize=512;node.connect(micAn);
+    micData=new Uint8Array(micAn.fftSize);
+    if(actx.resume)actx.resume();
+    meterLoop();
+  }catch(e){}
+}
+function meterLoop(){
+  requestAnimationFrame(meterLoop);
+  if(!micAn)return;
+  micAn.getByteTimeDomainData(micData);
+  var sum=0,i;for(i=0;i<micData.length;i++){var v=(micData[i]-128)/128;sum+=v*v}
+  var rms=Math.sqrt(sum/micData.length),c=mixer[1],g=c.mute?0:c.v/100;
+  var db=(rms*g)>0?20*Math.log10(rms*g):-100;
+  var frac=Math.max(0,Math.min(1,(db+60)/60));
+  micLvl=micLvl*0.6+frac*0.4;
+  var cvs=document.querySelectorAll('#mixer .cv');
+  if(cvs[1])cvs[1].style.width=(100-micLvl*100)+'%';
+}
+function initMic(){
+  if(micStream)return Promise.resolve(true);
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.resolve(false);
+  return navigator.mediaDevices.getUserMedia({audio:true}).then(function(s){micStream=s;setupMeter(s);return true}).catch(function(){return false});
+}
+function checkCam(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)return Promise.resolve(false);
+  return navigator.mediaDevices.getUserMedia({video:true}).then(function(s){s.getTracks().forEach(function(t){t.stop()});return true}).catch(function(){return false});
+}
+function markAsked(){try{localStorage.setItem('obs_perm_asked','1')}catch(e){}}
+function askPerms(){
+  modal('Permissions needed',
+    '<div>OBS Studio needs your permission to work fully:</div>'+
+    '<div class="fr"><b>Camera</b><span>Video Capture Device</span></div>'+
+    '<div class="fr"><b>Microphone</b><span>Mic/Aux audio meter</span></div>'+
+    '<div style="color:var(--dim)">Nothing is recorded or sent anywhere.</div>',
+    [['Allow',function(){
+      markAsked();
+      initMic().then(function(a){return checkCam().then(function(b){
+        toast(a&&b?'Camera and microphone allowed':a?'Microphone allowed, camera blocked':b?'Camera allowed, microphone blocked':'Blocked - allow them in your browser or phone settings');
+      })});
+    }],['Not now',function(){markAsked()}]]);
+}
+function keepAwake(){try{if(navigator.wakeLock&&navigator.wakeLock.request){navigator.wakeLock.request('screen').then(function(l){wl=l}).catch(function(){})}}catch(e){}}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&stage.style.display==='flex')keepAwake()});
+function afterOpen(){
+  keepAwake();
+  if(gClientId())loadGsi().catch(function(){});
+  var asked=false;try{asked=localStorage.getItem('obs_perm_asked')==='1'}catch(e){}
+  if(!asked){setTimeout(askPerms,400)}
+  else if(navigator.permissions&&navigator.permissions.query){
+    navigator.permissions.query({name:'microphone'}).then(function(s){if(s.state==='granted')initMic()}).catch(function(){});
+  }
+}
+
+var gsiP=null;
+function loadGsi(){
+  if(window.google&&google.accounts&&google.accounts.oauth2)return Promise.resolve();
+  if(gsiP)return gsiP;
+  gsiP=new Promise(function(res,rej){
+    var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;
+    s.onload=res;s.onerror=function(){gsiP=null;rej(new Error('gsi'))};
+    document.head.appendChild(s);
+  });
+  return gsiP;
+}
+function goLiveClick(){
+  if(streaming){streaming=false;toast('Streaming stopped');renderControls();return}
+  if(account){startLive()}else{liveOptions()}
+}
+function startLive(){
+  streaming=true;tStream=0;renderControls();
+  toast('Live as '+account.name+' on '+account.platform+' (demo - nothing is broadcast)');
+}
+function liveOptions(){
+  var m=modal('Go Live','<div>You can\u2019t go live unless you sign in to your account.</div>'+
+    '<div class="list" id="gl"><div data-p="YouTube">\u25B6  YouTube</div><div data-p="TikTok">\u266A  TikTok</div></div>',[['Cancel']]);
+  [].forEach.call(m.querySelectorAll('#gl div'),function(d){
+    d.addEventListener('click',function(){var p=d.getAttribute('data-p');closeModal();signIn(p,false)});
+  });
+}
+function signIn(platform,pick){
+  var cid=gClientId();
+  if(!cid){
+    modal('Sign in unavailable','<div>Google sign-in isn\u2019t set up for this app yet.</div><div style="color:var(--dim)">The app owner needs to add a Google Client ID in config.js.</div>',[['OK']]);
+    return;
+  }
+  loadGsi().then(function(){
+    var scope='openid profile email'+(platform==='YouTube'?' https://www.googleapis.com/auth/youtube.readonly':'');
+    var tc=google.accounts.oauth2.initTokenClient({
+      client_id:cid,scope:scope,
+      callback:function(r){
+        if(!r||r.error||!r.access_token){toast('Sign-in cancelled');return}
+        fetchProfile(platform,r.access_token);
+      },
+      error_callback:function(){toast('Sign-in cancelled')}
+    });
+    tc.requestAccessToken({prompt:pick?'select_account':''});
+  }).catch(function(){toast('Couldn\u2019t reach Google. Check your internet')});
+}
+function revoke(t){try{google.accounts.oauth2.revoke(t,function(){})}catch(e){}}
+function fetchProfile(platform,token){
+  var h={headers:{Authorization:'Bearer '+token}};
+  fetch('https://www.googleapis.com/oauth2/v3/userinfo',h).then(function(r){return r.json()}).then(function(u){
+    if(platform!=='YouTube'){
+      return {name:u.name||u.email,user:u.email,label:'Google account',pic:u.picture};
+    }
+    return fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true',h).then(function(r){return r.json()}).then(function(c){
+      var it=c&&c.items&&c.items[0];
+      if(!it)return {noChannel:true};
+      var cu=it.snippet.customUrl||'';
+      return {name:it.snippet.title,user:cu?(cu.charAt(0)==='@'?cu:'@'+cu):u.email,label:'Username',pic:(it.snippet.thumbnails&&it.snippet.thumbnails.default&&it.snippet.thumbnails.default.url)||u.picture};
+    });
+  }).then(function(p){confirmAccount(platform,token,p)}).catch(function(){toast('Sign-in failed. Please try again')});
+}
+function confirmAccount(platform,token,p){
+  if(p.noChannel){
+    modal('No YouTube channel','<div>This Google account doesn\u2019t have a YouTube channel, so it can\u2019t go live.</div>',
+      [['Try another account',function(){revoke(token);signIn(platform,true)}],['Cancel',function(){revoke(token)}]]);
+    return;
+  }
+  var ptxt=platform==='TikTok'?'TikTok (verified with Google)':'YouTube';
+  var m=modal('Confirm your account',
+    '<div style="display:flex;gap:10px;align-items:center"><div id="av" style="width:44px;height:44px;border-radius:50%;background:#3a3f4b;flex:none;overflow:hidden"></div><div>Is this the account you want to go live with?</div></div>'+
+    '<div class="fr"><b>Platform</b><span class="v">'+esc(ptxt)+'</span></div>'+
+    '<div class="fr"><b>Display name</b><span class="v">'+esc(p.name)+'</span></div>'+
+    '<div class="fr"><b>'+esc(p.label)+'</b><span class="v">'+esc(p.user)+'</span></div>',
+    [['Yes, that\u2019s me',function(){revoke(token);saveAccount({platform:platform,name:p.name,user:p.user});startLive()}],
+     ['Not me',function(){revoke(token);signIn(platform,true)}]]);
+  if(p.pic){var im=document.createElement('img');im.referrerPolicy='no-referrer';im.style.cssText='width:100%;height:100%;object-fit:cover';im.src=p.pic;$('#av',m).appendChild(im)}
 }
 
 /* ---------- boot ---------- */

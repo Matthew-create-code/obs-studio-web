@@ -817,12 +817,13 @@ function loadGsi(){
   return gsiP;
 }
 function goLiveClick(){
-  if(streaming){streaming=false;toast('Streaming stopped');renderControls();return}
+  if(streaming){streaming=false;toast('Streaming stopped');renderControls();stopShare();return}
   if(account){startLive()}else{liveOptions()}
 }
-function startLive(){
-  streaming=true;tStream=0;renderControls();
-  toast('Live as '+account.name+' on '+account.platform+' (demo - nothing is broadcast)');
+function startLive(){setTimeout(chooseMode,0)}
+function beginLive(mode){
+  streaming=true;tStream=0;liveMode=mode;renderControls();
+  toast('Live as '+account.name+' on '+account.platform+' ('+(mode==='screen'?'screen share':'camera')+', demo - nothing is broadcast)');
 }
 function liveOptions(){
   var m=modal('Go Live','<div>You can\u2019t go live unless you sign in to your account.</div>'+
@@ -922,6 +923,7 @@ var webRec=null,webChunks=[];
 function recClick(){
   if(recording){stopRec();return}
   var sr=isNative()&&nativePlugin('ScreenRecorder');
+  if(sr&&shareOn){toast('Stop streaming first to record');return}
   if(sr){
     sr.start({mic:true}).then(function(){recording=true;tRec=0;renderControls();toast('Recording your whole screen')}).catch(function(){toast('Screen recording was cancelled')});
     return;
@@ -947,7 +949,7 @@ function recClick(){
 function stopRec(){
   var sr=isNative()&&nativePlugin('ScreenRecorder');
   if(sr){
-    sr.stop().then(function(){recording=false;renderControls();toast('Saved to Movies/OBS Studio')}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
+    sr.stop().then(function(){recording=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Screen share ended')}else{toast('Saved to Movies/OBS Studio')}renderControls()}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
   }else if(webRec){
     try{webRec.stop()}catch(e){recording=false;renderControls()}
   }else{recording=false;renderControls()}
@@ -973,6 +975,38 @@ function handleAuthUrl(u){
   fetchProfile(pa.platform,p.access_token);
 }
 if(isNative()&&nativePlugin('App')){nativePlugin('App').addListener('appUrlOpen',function(ev){handleAuthUrl(ev.url)})}
+
+/* ---------- stream mode: camera or screen share ---------- */
+var shareOn=false,liveMode='camera';
+function chooseMode(){
+  var m=modal('Stream mode','<div>What do you want to stream?</div><div class="list" id="sm"><div data-m="camera">Camera</div><div data-m="screen">Screen share</div></div>',[['Cancel']]);
+  [].forEach.call(m.querySelectorAll('#sm div'),function(d){
+    d.addEventListener('click',function(){var k=d.getAttribute('data-m');closeModal();pickMode(k)});
+  });
+}
+function pickMode(k){
+  if(k==='camera'){
+    var has=scenes[selScene].sources.some(function(s){return s.type==='Video Capture Device'});
+    if(!has)addSource('Video Capture Device','Video Capture Device');
+    beginLive('camera');return;
+  }
+  var sr=isNative()&&nativePlugin('ScreenRecorder');
+  if(!sr){toast(NA);return}
+  if(recording){beginLive('screen');return}
+  sr.start({mic:false,share:true}).then(function(){shareOn=true;beginLive('screen')}).catch(function(){toast('Screen share was cancelled')});
+}
+function stopShare(){
+  if(!shareOn)return;
+  shareOn=false;
+  var sr=nativePlugin('ScreenRecorder');if(sr)sr.stop().catch(function(){});
+}
+if(isNative()&&nativePlugin('ScreenRecorder')){
+  nativePlugin('ScreenRecorder').addListener('stopped',function(){
+    if(recording){recording=false;toast('Saved to Movies/OBS Studio')}
+    if(shareOn){shareOn=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Streaming stopped')}}
+    renderControls();
+  });
+}
 
 /* ---------- boot ---------- */
 renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();

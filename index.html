@@ -6,6 +6,11 @@
 <meta name="theme-color" content="#1f2129">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="OBS Studio">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>OBS Studio</title>
 <style>
 :root{
@@ -720,6 +725,7 @@ function renderControlsTimes(){
 /* ---------- boot ---------- */
 renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();
 })();
+if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})})}
 </script>
 </body>
 </html>

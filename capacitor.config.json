@@ -1,0 +1,14 @@
+{
+  "appId": "com.obsstudioweb.app",
+  "appName": "OBS Studio",
+  "webDir": "www",
+  "backgroundColor": "#1f2129",
+  "server": {
+    "url": "https://matthew-create-code.github.io/obs-studio-web/",
+    "allowNavigation": [
+      "matthew-create-code.github.io",
+      "accounts.google.com",
+      "www.googleapis.com"
+    ]
+  }
+}

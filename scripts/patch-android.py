@@ -5,6 +5,14 @@ os.makedirs(PKG, exist_ok=True)
 for f in ("MainActivity.java", "ScreenRecorderPlugin.java", "ScreenRecordService.java"):
     shutil.copy(os.path.join("android-native", f), os.path.join(PKG, f))
 
+RES_SRC = "assets/android-res"
+for root, _, fs in os.walk(RES_SRC):
+    for f in fs:
+        sp = os.path.join(root, f)
+        dp = os.path.join("android/app/src/main/res", os.path.relpath(sp, RES_SRC))
+        os.makedirs(os.path.dirname(dp), exist_ok=True)
+        shutil.copy(sp, dp)
+
 M = "android/app/src/main/AndroidManifest.xml"
 s = open(M, encoding="utf-8").read()
 PERMS = ["RECORD_AUDIO", "CAMERA", "MODIFY_AUDIO_SETTINGS", "FOREGROUND_SERVICE",

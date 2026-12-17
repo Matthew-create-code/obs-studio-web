@@ -166,12 +166,14 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 #ctr .sbar::before{content:"";position:absolute;left:0;right:0;top:-12px;bottom:-12px}
 #ctr .sbar i{pointer-events:none}
 #ctr .sel svg{width:10px;height:10px;stroke:#cfd1da;fill:none;stroke-width:2}
+#splash img{width:84px;height:84px;border-radius:50%;box-shadow:0 0 0 3px #d9d9de}
+#titlebar img.logo{width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 1px #d9d9de}
 </style>
 </head>
 <body>
 
 <div id="splash">
-  <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#302e31" stroke="#d9d9de" stroke-width="4"/><g fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"><path d="M50 20a30 30 0 0 1 24 12" transform="rotate(0 50 50)"/><path d="M50 20a30 30 0 0 1 24 12" transform="rotate(120 50 50)"/><path d="M50 20a30 30 0 0 1 24 12" transform="rotate(240 50 50)"/></g></svg>
+  <img src="logo-circle.png" alt="OBS Studio">
   <h1>OBS Studio</h1>
   <p>Tap to open. The app turns sideways automatically, so just tilt your phone if it doesn't.</p>
   <button id="openBtn">Open</button>
@@ -179,7 +181,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 
 <div id="stage">
   <div id="titlebar">
-    <svg class="logo" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#302e31" stroke="#d9d9de" stroke-width="5"/><g fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"><path d="M50 20a30 30 0 0 1 24 12"/><path d="M50 20a30 30 0 0 1 24 12" transform="rotate(120 50 50)"/><path d="M50 20a30 30 0 0 1 24 12" transform="rotate(240 50 50)"/></g></svg>
+    <img class="logo" src="logo-circle.png" alt="">
     <div class="tt">OBS 28.0.0 (64-bit, windows) - Profile: Untitled - Scenes: Untitled</div>
     <div class="wb" id="wMin"><svg viewBox="0 0 12 12"><path d="M1 6h10"/></svg></div>
     <div class="wb" id="wMax"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9"/></svg></div>

@@ -157,6 +157,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 .mm .mr:active{background:var(--sel)}
 .mm .sub{position:absolute;left:100%;top:-4px;z-index:70}
 .mm hr{margin:3px 0}
+#sceneList.grid{display:grid;grid-template-columns:1fr 1fr}
 .meter{filter:brightness(.5) saturate(.85)}
 
 .layer{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
@@ -325,17 +326,178 @@ function applyLayout(){
   $('#props').style.display=st.srcTB?'':'none';
   $('#status').style.display=st.status?'':'none';
 }
+/* ---------- transforms, undo/redo, stats, output timer, scene collections ---------- */
+function stamp(){var d=new Date();return d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())}
+function num(v,d,lo,hi){v=parseFloat(v);if(isNaN(v))v=d;return Math.max(lo,Math.min(hi,v))}
+function fld(id,l,v){return '<div class="fr"><b>'+l+'</b><input type="text" inputmode="decimal" id="'+id+'" value="'+(Math.round(v*100)/100)+'" style="width:110px"></div>'}
+function cloneOf(arr){return arr.map(function(sc){return {name:sc.name,sources:sc.sources.map(function(s){var o={};for(var k in s){var v=s[k];o[k]=(k==='stream'||v===null||typeof v!=='object')?v:JSON.parse(JSON.stringify(v))}return o})}})}
+var undoS=[],redoS=[],lastSnap=null,lastSig='';
+function sigOf(){return JSON.stringify(scenes,function(k,v){return k==='stream'?undefined:v})}
+function snap(){
+  var g=sigOf();
+  if(lastSnap===null){lastSnap=cloneOf(scenes);lastSig=g;return}
+  if(g!==lastSig){undoS.push(lastSnap);if(undoS.length>60)undoS.shift();redoS=[];lastSnap=cloneOf(scenes);lastSig=g}
+}
+function afterRestore(){
+  if(selScene>=scenes.length)selScene=scenes.length-1;
+  if(selScene<0)selScene=0;
+  var n=scenes[selScene].sources.length;if(selSrc>=n)selSrc=n-1;
+  progScene=selScene;
+  mixer=mixer.filter(function(c){return !c.sid||scenes.some(function(sc){return sc.sources.some(function(s){return s.id===c.sid})})});
+  renderMixer();lastSnap=cloneOf(scenes);lastSig=sigOf();renderAll();
+}
+function undo(){snap();if(!undoS.length){toast('Nothing to undo');return}redoS.push(cloneOf(scenes));scenes=undoS.pop();afterRestore()}
+function redo(){snap();if(!redoS.length){toast('Nothing to redo');return}undoS.push(cloneOf(scenes));scenes=redoS.pop();afterRestore()}
+document.addEventListener('keydown',function(e){
+  var t=e.target&&e.target.tagName;if(t==='INPUT'||t==='TEXTAREA')return;
+  if(!(e.ctrlKey||e.metaKey))return;
+  var k=(e.key||'').toLowerCase();
+  if(k==='z'&&!e.shiftKey){e.preventDefault();undo()}
+  else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redo()}
+});
+
+function TF(s){if(!s.tf)s.tf={x:0,y:0,w:100,h:100,rot:0,fx:false,fy:false,fit:''};return s.tf}
+function applyTf(e,s){
+  var t=s.tf,x=e.style;if(!t)return;
+  x.inset='auto';x.left=t.x+'%';x.top=t.y+'%';x.width=t.w+'%';x.height=t.h+'%';
+  var tr='';if(t.rot)tr+='rotate('+t.rot+'deg) ';if(t.fx||t.fy)tr+='scale('+(t.fx?-1:1)+','+(t.fy?-1:1)+')';
+  x.transform=tr;
+  if(t.fit&&e.tagName&&/^(img|video)$/i.test(e.tagName))x.objectFit=t.fit;
+}
+function editTf(s){
+  var t=TF(s);
+  modal('Edit Transform \u2014 '+esc(s.name),'<div style="color:var(--dim)">Position and size are percent of the canvas.</div>'+fld('tfx','Position X (%)',t.x)+fld('tfy','Position Y (%)',t.y)+fld('tfw','Width (%)',t.w)+fld('tfh','Height (%)',t.h)+fld('tfr','Rotation (deg)',t.rot),
+  [['OK',function(m){var t=TF(s);t.x=num($('#tfx',m).value,t.x,-300,300);t.y=num($('#tfy',m).value,t.y,-300,300);t.w=num($('#tfw',m).value,t.w,1,400);t.h=num($('#tfh',m).value,t.h,1,400);t.rot=((num($('#tfr',m).value,t.rot,-3600,3600)%360)+360)%360;renderAll()}],['Cancel']]);
+}
+function tfAct(a){
+  var s=scenes[selScene].sources[selSrc];
+  if(!s){toast('Select a source first');return}
+  if(s.lock){toast('That source is locked');return}
+  if(a==='Edit Transform...'){editTf(s);return}
+  if(a==='Reset Transform'){delete s.tf;renderAll();return}
+  var t=TF(s);
+  if(a==='Rotate 90 degrees CW')t.rot=(t.rot+90)%360;
+  else if(a==='Rotate 90 degrees CCW')t.rot=(t.rot+270)%360;
+  else if(a==='Rotate 180 degrees')t.rot=(t.rot+180)%360;
+  else if(a==='Flip Horizontal')t.fx=!t.fx;
+  else if(a==='Flip Vertical')t.fy=!t.fy;
+  else if(a==='Fit to screen'){t.x=0;t.y=0;t.w=100;t.h=100;t.fit='contain'}
+  else if(a==='Stretch to screen'){t.x=0;t.y=0;t.w=100;t.h=100;t.fit='fill'}
+  else if(a==='Center to screen'){t.x=(100-t.w)/2;t.y=(100-t.h)/2}
+  else if(a==='Vertical center')t.y=(100-t.h)/2;
+  else if(a==='Horizontal center')t.x=(100-t.w)/2;
+  renderAll();
+}
+
+var fpsV=60,fpsN=0,fpsT=Date.now();
+if(window.requestAnimationFrame){(function raf(){fpsN++;var n=Date.now();if(n-fpsT>=1000){fpsV=fpsN*1000/(n-fpsT);fpsN=0;fpsT=n}window.requestAnimationFrame(raf)})()}
+function memTxt(){try{if(performance&&performance.memory)return Math.round(performance.memory.usedJSHeapSize/1048576)+' MB'}catch(e){}return 'n/a'}
+function showStats(){
+  var rows=function(){var n=0;scenes.forEach(function(sc){n+=sc.sources.length});
+    return [['Preview FPS',fpsV.toFixed(1)],['Canvas','1920x1080'],['Scenes',scenes.length],['Sources',n],['Streaming time',hms(tStream)+(streaming?'':' (off)')],['Recording time',hms(tRec)+(recording?'':' (off)')],['App memory',memTxt()]].map(function(r){return '<div class="fr"><b>'+r[0]+'</b><span class="v">'+r[1]+'</span></div>'}).join('')};
+  var m=modal('Stats','<div id="stx">'+rows()+'</div>',[['Close']]);
+  var iv=setInterval(function(){var el=$('#stx');if(!el||!document.body.contains(m)){clearInterval(iv);return}el.innerHTML=rows()},1000);
+}
+
+var outT={stream:0,rec:0};
+function checkTimers(){
+  if(outT.stream&&streaming&&tStream>=outT.stream){outT.stream=0;goLiveClick();toast('Output timer: streaming stopped')}
+  if(outT.rec&&recording&&tRec>=outT.rec){outT.rec=0;stopRec();toast('Output timer: recording stopped')}
+}
+function outputTimer(){
+  modal('Output Timer','<div style="color:var(--dim)">Stop automatically after this many minutes (0 = off). Counting starts when the output starts.</div>'+fld('otS','Stop streaming after (min)',outT.stream/60)+fld('otR','Stop recording after (min)',outT.rec/60),
+  [['OK',function(m){outT.stream=Math.round(num($('#otS',m).value,0,0,1440)*60);outT.rec=Math.round(num($('#otR',m).value,0,0,1440)*60);toast(outT.stream||outT.rec?'Output timer set':'Output timer off')}],['Cancel']]);
+}
+
+var recList=[];
+function showRecordings(){
+  var h=recList.length?recList.map(function(r){return '<div class="fr"><b>'+esc(r.name)+'</b>'+(r.native?'<span class="v">Movies/OBS Studio</span>':'<a class="v" href="'+esc(r.url)+'" download="'+esc(r.name)+'" style="color:inherit">Save</a>')+'</div>'}).join(''):'<div>No recordings yet in this session.</div>';
+  modal('Recordings',h+(isNative()?'<div style="color:var(--dim)">Recordings are saved in your phone\u2019s Movies/OBS Studio folder.</div>':''),[['Close']]);
+}
+
+var colls=[{name:'Untitled',data:null}],collIdx=0;
+function loadColl(i,noSave){
+  if(!noSave)colls[collIdx].data=cloneOf(scenes);
+  collIdx=i;scenes=colls[i].data||[{name:'Scene',sources:[]}];
+  selScene=0;progScene=0;selSrc=-1;undoS=[];redoS=[];lastSnap=null;lastSig='';
+  mixer=mixer.filter(function(c){return !c.sid});renderMixer();renderAll();
+}
+function newColl(){ask('New Scene Collection','Please enter the name of the scene collection','Untitled '+(colls.length+1),function(v){colls.push({name:v,data:null});loadColl(colls.length-1)})}
+function dupColl(){ask('Duplicate Scene Collection','Please enter the name of the scene collection',colls[collIdx].name+' copy',function(v){colls.push({name:v,data:cloneOf(scenes)});loadColl(colls.length-1)})}
+function renameColl(){ask('Rename Scene Collection','Please enter the name of the scene collection',colls[collIdx].name,function(v){colls[collIdx].name=v})}
+function removeColl(){
+  if(colls.length<2){toast('You need at least one scene collection');return}
+  modal('Remove Scene Collection','Remove \u2018'+esc(colls[collIdx].name)+'\u2019?',[['Yes',function(){colls.splice(collIdx,1);loadColl(Math.min(collIdx,colls.length-1),true)}],['No']]);
+}
+function stripScenes(arr){
+  return cloneOf(arr).map(function(sc){sc.sources.forEach(function(s){
+    delete s.stream;
+    if(s.url&&String(s.url).indexOf('blob:')===0){delete s.url;s.missing=true}
+    if(s.urls){var k=s.urls.filter(function(u){return String(u).indexOf('blob:')!==0});if(k.length!==s.urls.length)s.missing=true;s.urls=k}
+  });return sc});
+}
+var TAREA='width:100%;height:150px;background:#1b1c23;color:var(--txt);border:1px solid #3d4150;font-size:11px;user-select:text;-webkit-user-select:text';
+function exportColl(){
+  var json=JSON.stringify({app:'obs-studio-web',version:1,name:colls[collIdx].name,scenes:stripScenes(scenes)},null,1);
+  var m=modal('Export Scene Collection','<div style="color:var(--dim)">Copy this text and keep it somewhere safe. Pictures and videos are not included.</div><textarea id="exj" readonly style="'+TAREA+'"></textarea>',
+  [['Copy',function(m){var t=$('#exj',m);t.focus();t.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}
+    if(!ok&&navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t.value).then(function(){toast('Copied')},function(){toast('Select the text and copy it')})}else{toast(ok?'Copied':'Select the text and copy it')}
+    return false}],['Close']]);
+  $('#exj',m).value=json;
+}
+function doImport(txt){
+  var o;try{o=JSON.parse(txt)}catch(e){toast('That is not a valid scene collection');return false}
+  if(!o||o.app!=='obs-studio-web'||!Array.isArray(o.scenes)||!o.scenes.length||o.scenes.length>100){toast('That is not a valid scene collection');return false}
+  var out=[],needCam=false;
+  o.scenes.forEach(function(sc){
+    if(!sc||typeof sc.name!=='string'||!Array.isArray(sc.sources))return;
+    var ns={name:sc.name.slice(0,80),sources:[]};
+    sc.sources.slice(0,200).forEach(function(s){
+      if(!s||typeof s.name!=='string'||SRC_TYPES.indexOf(s.type)<0)return;
+      var n=S(s.name.slice(0,80),s.type);
+      n.vis=s.vis!==false;n.lock=!!s.lock;
+      if(/^#[0-9a-f]{6}$/i.test(s.color||''))n.color=s.color;
+      if(typeof s.text==='string')n.text=s.text.slice(0,2000);
+      if(typeof s.size==='number')n.size=Math.max(8,Math.min(600,s.size));
+      if(typeof s.ref==='string')n.ref=s.ref.slice(0,80);
+      if(s.type==='Browser')n.href=normUrl(s.href||'');
+      if(s.type==='Image Slide Show'){n.urls=[];n.idx=0}
+      if(s.type==='Video Capture Device')needCam=true;
+      if(s.tf&&typeof s.tf==='object'){var t=s.tf;n.tf={x:num(t.x,0,-300,300),y:num(t.y,0,-300,300),w:num(t.w,100,1,400),h:num(t.h,100,1,400),rot:((num(t.rot,0,-3600,3600)%360)+360)%360,fx:!!t.fx,fy:!!t.fy,fit:/^(contain|fill|cover)$/.test(t.fit)?t.fit:''}}
+      ns.sources.push(n);
+    });
+    out.push(ns);
+  });
+  if(!out.length){toast('That is not a valid scene collection');return false}
+  var nm=(typeof o.name==='string'&&o.name.trim()?o.name.trim():'Imported').slice(0,60);
+  colls.push({name:nm,data:out});loadColl(colls.length-1);
+  if(needCam)startCam();
+  toast('Scene collection imported');
+}
+function importColl(){
+  var m=modal('Import Scene Collection','<div style="color:var(--dim)">Paste exported text below, or choose a file.</div><textarea id="imj" style="'+TAREA+'"></textarea><div class="bt" id="imf" style="align-self:flex-start">Choose file...</div>',
+  [['Import',function(m){return doImport($('#imj',m).value)}],['Cancel']]);
+  $('#imf',m).addEventListener('click',function(){pickFiles('application/json,.json,text/plain',false,function(f){f[0].text().then(function(t){var a=$('#imj');if(a)a.value=t})})});
+}
+function checkMissing(){
+  var miss=[];
+  scenes.forEach(function(sc){sc.sources.forEach(function(s){
+    if(((s.type==='Image'||s.type==='Media Source')&&!s.url)||(s.type==='Image Slide Show'&&!(s.urls&&s.urls.length))||(s.type==='Browser'&&!s.href))miss.push(sc.name+' \u203A '+s.name);
+  })});
+  modal('Missing Files',miss.length?'<div>These sources still need a file or address:</div><div class="list">'+miss.map(function(x){return '<div>'+esc(x)+'</div>'}).join('')+'</div>':'<div>No missing files.</div>',[['OK']]);
+}
+
 function menuDef(){
   var hasS=selSrc>-1;
   var NAF=function(){toast(NA)};
-  var link=function(u){return function(){window.open(u,'_blank','noopener')}};
+  var link=function(u){return function(){var B=isNative()&&nativePlugin('Browser');if(B)B.open({url:u});else window.open(u,'_blank','noopener')}};
   var dock=function(l,k){return M(l,{chk:st.docks[k],act:function(){st.docks[k]=!st.docks[k];applyLayout()}})};
-  var tf=function(l,k){return M(l,{k:k,act:NAF})};
+  var tf=function(l,k){return M(l,{k:k,act:function(){tfAct(l)}})};
   var mv=function(l,k,m){return M(l,{k:k,act:function(){moveSrcTo(m)}})};
   var prof=function(){return [M('New',{act:NAF}),M('Duplicate',{act:NAF}),M('Rename',{act:NAF}),M('Remove',{act:NAF}),'-',M('Import',{act:NAF}),M('Export',{act:NAF})]};
   var D={};
-  D['File']=[M('Show Recordings',{act:NAF}),M('Remux Recordings',{act:NAF}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:NAF}),M('Show Profile Folder',{act:NAF}),'-',M('Exit',{act:confirmExit})];
-  D['Edit']=[M('Undo',{k:'Ctrl+Z',dis:1}),M('Redo',{k:'Ctrl+Y',dis:1}),'-',
+  D['File']=[M('Show Recordings',{act:showRecordings}),M('Remux Recordings',{act:NAF}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:NAF}),M('Show Profile Folder',{act:NAF}),'-',M('Exit',{act:confirmExit})];
+  D['Edit']=[M('Undo',{k:'Ctrl+Z',dis:!undoS.length,act:undo}),M('Redo',{k:'Ctrl+Y',dis:!redoS.length,act:redo}),'-',
     M('Copy',{k:'Ctrl+C',dis:!hasS,act:function(){clip=JSON.parse(JSON.stringify(scenes[selScene].sources[selSrc]))}}),M('Paste (Reference)',{k:'Ctrl+V',dis:!clip,act:pasteSrc}),M('Paste (Duplicate)',{dis:!clip,act:pasteSrc}),'-',
     M('Copy Filters',{dis:!hasS}),M('Paste Filters',{dis:1}),'-',
     M('Transform',{dis:!hasS,sub:[tf('Edit Transform...','Ctrl+E'),tf('Reset Transform','Ctrl+R'),'-',tf('Rotate 90 degrees CW'),tf('Rotate 90 degrees CCW'),tf('Rotate 180 degrees'),'-',tf('Flip Horizontal'),tf('Flip Vertical'),'-',tf('Fit to screen','Ctrl+F'),tf('Stretch to screen','Ctrl+S'),tf('Center to screen','Ctrl+D'),tf('Vertical center'),tf('Horizontal center')]}),
@@ -347,14 +509,14 @@ function menuDef(){
     M('Multiview',{sub:[M('Windowed',{act:NAF}),M('Fullscreen',{act:NAF})]}),'-',
     M('Source Toolbar',{chk:st.srcTB,act:function(){st.srcTB=!st.srcTB;applyLayout()}}),
     M('Status Bar',{chk:st.status,act:function(){st.status=!st.status;applyLayout()}}),
-    M('Scene List Mode',{chk:st.sceneList,act:NAF})];
-  D['Docks']=[dock('Scenes','scenes'),dock('Sources','sources'),dock('Audio Mixer','audio'),dock('Scene Transitions','trans'),dock('Controls','ctrl'),M('Stats',{act:NAF}),'-',
+    M('Scene List Mode',{chk:st.sceneList,act:function(){st.sceneList=!st.sceneList;$('#sceneList').classList.toggle('grid',st.sceneList)}})];
+  D['Docks']=[dock('Scenes','scenes'),dock('Sources','sources'),dock('Audio Mixer','audio'),dock('Scene Transitions','trans'),dock('Controls','ctrl'),M('Stats',{act:showStats}),'-',
     M('Custom Browser Docks...',{act:NAF}),'-',
     M('Lock UI',{chk:st.lockUI,act:function(){st.lockUI=!st.lockUI}}),
     M('Reset UI',{act:function(){st.docks={scenes:true,sources:true,audio:true,trans:true,ctrl:true};st.srcTB=true;st.status=true;st.lockUI=false;applyLayout()}})];
   D['Profile']=prof().concat(['-',M('Untitled',{chk:true})]);
-  D['Scene Collection']=prof().concat([M('Check for Missing Files',{act:NAF}),'-',M('Untitled',{chk:true})]);
-  D['Tools']=[M('Auto-Configuration Wizard',{act:NAF}),M('WebSocket Server Settings',{act:NAF}),M('Output Timer',{act:NAF}),M('Scripts',{act:NAF}),M('Automatic Scene Switcher',{act:NAF})];
+  D['Scene Collection']=[M('New',{act:newColl}),M('Duplicate',{act:dupColl}),M('Rename',{act:renameColl}),M('Remove',{act:removeColl}),'-',M('Import',{act:importColl}),M('Export',{act:exportColl}),M('Check for Missing Files',{act:checkMissing}),'-'].concat(colls.map(function(c,i){return M(c.name,{chk:i===collIdx,act:function(){if(i!==collIdx)loadColl(i)}})}));
+  D['Tools']=[M('Auto-Configuration Wizard',{act:NAF}),M('WebSocket Server Settings',{act:NAF}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:NAF}),M('Automatic Scene Switcher',{act:NAF})];
   D['Help']=[M('Help Portal',{act:link('https://obsproject.com/kb')}),M('Visit Website',{act:link('https://obsproject.com')}),M('Join Discord Server',{act:link('https://obsproject.com/discord')}),'-',
     M('What\u2019s New',{act:link('https://obsproject.com/blog/obs-studio-28-release-notes')}),
     M('Log Files',{sub:[M('Show Log Files',{act:NAF}),M('Upload Current Log File',{act:NAF}),M('Upload Last Log File',{act:NAF}),M('View Current Log',{act:NAF})]}),
@@ -446,7 +608,7 @@ function layerEl(scene,depth){
       if(sub&&depth<3&&sub!==scene)e=layerEl(sub,depth+1);
     }
     if(e&&e.tagName&&e.tagName.toLowerCase()==='video'){e.muted=true;e.setAttribute('muted','');e.autoplay=true;e.playsInline=true;try{var pp=e.play();if(pp&&pp.catch)pp.catch(function(){})}catch(x){}}
-    if(e)l.appendChild(e);
+    if(e){if(s.tf)applyTf(e,s);l.appendChild(e)}
   });
   return l;
 }
@@ -487,6 +649,7 @@ function pickScene(i){
   }
 }
 function renderPreview(){
+  snap();
   var pv=$('#pv');pv.innerHTML='';pv.className=studio?'studio':'';
   $('#main').className=studio?'studio':'';
   if(selScene>=scenes.length)selScene=scenes.length-1;
@@ -560,6 +723,7 @@ function renderScenes(){
   });
 }
 function renderSources(){
+  snap();
   var l=$('#srcList');l.innerHTML='';
   var sc=scenes[selScene];
   sc.sources.forEach(function(s,i){
@@ -615,7 +779,7 @@ function renderStatic(){
   $('#bProps').innerHTML=ic('gear')+'<span>Properties</span>';
   $('#bFilt').innerHTML=ic('filt')+'<span>Filters</span>';
 }
-function renderAll(){renderScenes();renderSources();renderPreview()}
+function renderAll(){snap();renderScenes();renderSources();renderPreview()}
 
 /* ---------- actions ---------- */
 function ask(title,label,def,cb){
@@ -814,9 +978,9 @@ function openSettings(){
 
 /* ---------- timers + meters ---------- */
 setInterval(function(){
-  if(streaming)tStream++;if(recording)tRec++;
+  if(streaming)tStream++;if(recording)tRec++;checkTimers();
   if(streaming||recording)renderControlsTimes();
-  $('#stCpu').innerHTML=ic('cpu').replace('<svg','<svg style="display:none"')+'CPU: '+'2.3'+'%, 60.00 fps';
+  $('#stCpu').innerHTML=ic('cpu').replace('<svg','<svg style="display:none"')+(memTxt()==='n/a'?'':'MEM: '+memTxt()+', ')+fpsV.toFixed(2)+' fps';
 },1000);
 function renderControlsTimes(){
   $('#stLive span').textContent='LIVE: '+hms(tStream);$('#stRec span').textContent='REC: '+hms(tRec);
@@ -1020,7 +1184,7 @@ function recClick(){
       webRec.onstop=function(){
         stream.getTracks().forEach(function(t){t.stop()});
         var blob=new Blob(webChunks,{type:'video/webm'}),a=document.createElement('a');
-        a.href=URL.createObjectURL(blob);a.download='OBS-recording.webm';document.body.appendChild(a);a.click();a.remove();
+        var nm='OBS-recording-'+stamp()+'.webm';a.href=URL.createObjectURL(blob);a.download=nm;recList.push({name:nm,url:a.href,t:Date.now()});document.body.appendChild(a);a.click();a.remove();
         recording=false;webRec=null;renderControls();toast('Recording saved to your downloads');
       };
       stream.getVideoTracks()[0].onended=function(){if(recording)stopRec()};
@@ -1033,7 +1197,7 @@ function recClick(){
 function stopRec(){
   var sr=isNative()&&nativePlugin('ScreenRecorder');
   if(sr){
-    sr.stop().then(function(){recording=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Screen share ended')}else{toast('Saved to Movies/OBS Studio')}renderControls()}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
+    sr.stop().then(function(){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Screen share ended')}else{toast('Saved to Movies/OBS Studio')}renderControls()}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
   }else if(webRec){
     try{webRec.stop()}catch(e){recording=false;renderControls()}
   }else{recording=false;renderControls()}
@@ -1086,7 +1250,7 @@ function stopShare(){
 }
 if(isNative()&&nativePlugin('ScreenRecorder')){
   nativePlugin('ScreenRecorder').addListener('stopped',function(){
-    if(recording){recording=false;toast('Saved to Movies/OBS Studio')}
+    if(recording){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;toast('Saved to Movies/OBS Studio')}
     if(shareOn){shareOn=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Streaming stopped')}}
     renderControls();
   });

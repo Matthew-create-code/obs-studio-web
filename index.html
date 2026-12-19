@@ -239,7 +239,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 'use strict';
 var DW=900, DH=440;
 var view={portrait:false,s:1};
-var NA='Not available on the browser version';
+var NA='Not available on phones';
 var $=function(s,e){return (e||document).querySelector(s)};
 var stage=$('#stage'), splash=$('#splash');
 
@@ -310,6 +310,7 @@ function openApp(){
   var d=document.documentElement;
   try{var r=d.requestFullscreen||d.webkitRequestFullscreen;if(r){var p=r.call(d);if(p&&p.catch)p.catch(function(){})}}catch(e){}
   try{if(screen.orientation&&screen.orientation.lock){screen.orientation.lock('landscape').catch(function(){})}}catch(e){}
+  try{if(isNative())setFull(true)}catch(e){}
   splash.style.display='none';stage.style.display='flex';fit();setTimeout(fit,250);afterOpen();
 }
 $('#openBtn').addEventListener('click',openApp);
@@ -326,6 +327,180 @@ function applyLayout(){
   $('#props').style.display=st.srcTB?'':'none';
   $('#status').style.display=st.status?'':'none';
 }
+/* ---------- logs, crash reports, updates, profiles, tools, docks, fullscreen ---------- */
+var REPO_URL='https://github.com/Matthew-create-code/obs-studio-web';
+var SITE_URL='https://matthew-create-code.github.io/obs-studio-web/';
+var appLog=[],crashes=lsGet('obs_crashes',[]);
+function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+var prevLog=lsGet('obs_lastlog',[]);
+function nowS(){var d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())}
+function lg(kind,msg){appLog.push(nowS()+' ['+kind+'] '+String(msg).slice(0,400));if(appLog.length>500)appLog.shift()}
+function addCrash(m){var c={t:nowS(),m:String(m).slice(0,600)};lg('error',m);crashes.push(c);if(crashes.length>20)crashes.shift();lsSet('obs_crashes',crashes)}
+window.addEventListener('error',function(e){addCrash((e.message||'Error')+(e.filename?' ('+String(e.filename).split('/').pop()+':'+e.lineno+')':''))});
+window.addEventListener('unhandledrejection',function(e){addCrash('Unhandled promise: '+((e.reason&&e.reason.message)||e.reason))});
+['log','warn','error'].forEach(function(k){var o=console[k];console[k]=function(){try{lg(k,[].slice.call(arguments).join(' '))}catch(e){}return o.apply(console,arguments)}});
+function saveLog(){lsSet('obs_lastlog',appLog.slice(-300))}
+window.addEventListener('pagehide',saveLog);
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')saveLog()});
+var toast0=toast;toast=function(m){lg('info',m);toast0(m)};
+lg('info','App started');
+
+function openUrl(u){var B=isNative()&&nativePlugin('Browser');if(B)B.open({url:u});else window.open(u,'_blank','noopener')}
+function copyText(t){
+  t.focus();t.select();var ok=false;try{ok=document.execCommand('copy')}catch(e){}
+  if(!ok&&navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t.value).then(function(){toast('Copied')},function(){toast('Select the text and copy it')})}
+  else{toast(ok?'Copied':'Select the text and copy it')}
+}
+function textModal(title,text,note){
+  var m=modal(esc(title),(note?'<div style="color:var(--dim)">'+note+'</div>':'')+'<textarea id="txm" readonly style="'+TAREA+'"></textarea>',[['Copy',function(m){copyText($('#txm',m));return false}],['Close']]);
+  $('#txm',m).value=text;
+}
+function shareText(title,text){
+  var fb=function(){textModal(title,text,'Copy this and send it where you need it.')};
+  if(navigator.share){navigator.share({title:title,text:text}).catch(function(e){if(!e||e.name!=='AbortError')fb()})}else fb();
+}
+function showLogFiles(){
+  var cr=crashes;
+  modal('Log Files','<div class="fr"><b>Current session</b><span class="v">'+appLog.length+' lines</span></div><div class="fr"><b>Last session</b><span class="v">'+prevLog.length+' lines</span></div><div class="fr"><b>Crash reports</b><span class="v">'+cr.length+'</span></div><div style="color:var(--dim)">Logs are kept inside the app. Use View or the Upload items to read or share them.</div>',
+  [['View Current',function(){closeModal();textModal('Current Log',appLog.join('\n')||'(empty)');return false}],['View Last',function(){closeModal();textModal('Last Session Log',prevLog.join('\n')||'(no previous log)');return false}],['Close']]);
+}
+function crashText(){var l=crashes;return l.length?l.map(function(c){return c.t+'  '+c.m}).join('\n'):'No crashes recorded.'}
+function lastCrash(){var l=crashes;if(!l.length){toast('No crash reports');return}shareText('OBS Studio crash report',l[l.length-1].t+'  '+l[l.length-1].m)}
+function appInfo(){var A=isNative()&&nativePlugin('App');return (A&&A.getInfo?A.getInfo():Promise.resolve(null)).catch(function(){return null})}
+function buildNum(info){var m=info&&String(info.version||'').match(/apk-(\d+)/);return m?parseInt(m[1],10):0}
+function showAbout(){
+  appInfo().then(function(info){
+    var v=info&&info.version?esc(info.version):'web';
+    modal('About OBS Studio','<div>OBS Studio Web \u2014 build '+v+'</div><div style="color:var(--dim)">Fan-made recreation of the OBS Studio interface for phones. Not the real OBS.</div>',[['OK']]);
+  });
+}
+function checkUpdates(){
+  toast('Checking for updates...');
+  Promise.all([fetch('https://api.github.com/repos/Matthew-create-code/obs-studio-web/releases/latest').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}),appInfo()]).then(function(a){
+    var j=a[0],have=buildNum(a[1]),tm=String(j.tag_name||'').match(/(\d+)/),latest=tm?parseInt(tm[1],10):0;
+    var asset=(j.assets||[]).filter(function(x){return /\.apk$/i.test(x.name)})[0];
+    var url=asset?asset.browser_download_url:j.html_url;
+    var newer=isNative()&&(!have||latest>have);
+    var line=!isNative()?'You are using the web version, which is always up to date.':!have?'Your installed build is older than the update checker, so it may be out of date.':latest>have?'A newer build is available.':'You have the latest build.';
+    modal('Check For Updates','<div>Latest release: '+esc(j.name||j.tag_name||'?')+'</div><div>Installed build: '+(isNative()?(have?'apk-'+have:'unknown'):'web')+'</div><div style="color:var(--dim)">'+line+'</div>',
+      newer?[['Download',function(){openUrl(url)}],['Close']]:[['OK']]);
+  }).catch(function(e){toast('Could not check for updates')});
+}
+
+var profs=[{name:'Untitled',data:null}],profIdx=0;
+var PDEF={st:{srcTB:true,status:true,lockUI:false,lockPrev:false,sceneList:false,docks:{scenes:true,sources:true,audio:true,trans:true,ctrl:true}},mixer:[{n:'Desktop Audio',v:80,mute:false},{n:'Mic/Aux',v:100,mute:false},{n:'Video',v:100,mute:false}],outT:{stream:0,rec:0}};
+function profSnap(){return JSON.parse(JSON.stringify({st:{srcTB:st.srcTB,status:st.status,lockUI:st.lockUI,lockPrev:st.lockPrev,sceneList:st.sceneList,docks:st.docks},mixer:mixer.filter(function(c){return !c.sid}).map(function(c){return {n:c.n,v:c.v,mute:c.mute}}),outT:{stream:outT.stream,rec:outT.rec}}))}
+function profApply(p){
+  p=p||PDEF;var s=p.st||{};
+  st.srcTB=s.srcTB!==false;st.status=s.status!==false;st.lockUI=!!s.lockUI;st.lockPrev=!!s.lockPrev;st.sceneList=!!s.sceneList;
+  var dk=s.docks||{};['scenes','sources','audio','trans','ctrl'].forEach(function(k){st.docks[k]=dk[k]!==false});
+  (p.mixer||[]).forEach(function(x){if(!x||typeof x.n!=='string')return;mixer.forEach(function(c){if(!c.sid&&c.n===x.n){c.v=num(x.v,c.v,0,100);c.mute=!!x.mute}})});
+  outT.stream=Math.round(num(p.outT&&p.outT.stream,0,0,86400));outT.rec=Math.round(num(p.outT&&p.outT.rec,0,0,86400));
+  $('#sceneList').classList.toggle('grid',st.sceneList);applyLayout();renderMixer();
+}
+function switchProf(i,noSave){if(!noSave)profs[profIdx].data=profSnap();profIdx=i;profApply(profs[i].data)}
+function newProf(){ask('New Profile','Please enter the name of the profile','Untitled '+(profs.length+1),function(v){profs[profIdx].data=profSnap();profs.push({name:v,data:null});switchProf(profs.length-1,true)})}
+function dupProf(){ask('Duplicate Profile','Please enter the name of the profile',profs[profIdx].name+' copy',function(v){var d=profSnap();profs[profIdx].data=d;profs.push({name:v,data:JSON.parse(JSON.stringify(d))});switchProf(profs.length-1,true)})}
+function renameProf(){ask('Rename Profile','Please enter the name of the profile',profs[profIdx].name,function(v){profs[profIdx].name=v})}
+function removeProf(){
+  if(profs.length<2){toast('You need at least one profile');return}
+  modal('Remove Profile','Remove \u2018'+esc(profs[profIdx].name)+'\u2019?',[['Yes',function(){profs.splice(profIdx,1);profIdx=Math.min(profIdx,profs.length-1);profApply(profs[profIdx].data)}],['No']]);
+}
+function exportProf(){
+  var json=JSON.stringify({app:'obs-studio-web',type:'profile',version:1,name:profs[profIdx].name,data:profSnap()},null,1);
+  textModal('Export Profile',json,'Copy this text and keep it somewhere safe.');
+}
+function importProf(){
+  var m=modal('Import Profile','<div style="color:var(--dim)">Paste exported profile text below, or choose a file.</div><textarea id="imp" style="'+TAREA+'"></textarea><div class="bt" id="impf" style="align-self:flex-start">Choose file...</div>',
+  [['Import',function(m){
+    var o;try{o=JSON.parse($('#imp',m).value)}catch(e){toast('That is not a valid profile');return false}
+    if(!o||o.app!=='obs-studio-web'||o.type!=='profile'||!o.data||typeof o.data!=='object'){toast('That is not a valid profile');return false}
+    profs[profIdx].data=profSnap();
+    profs.push({name:(typeof o.name==='string'&&o.name.trim()?o.name.trim():'Imported').slice(0,60),data:o.data});switchProf(profs.length-1,true);toast('Profile imported');
+  }],['Cancel']]);
+  $('#impf',m).addEventListener('click',function(){pickFiles('application/json,.json,text/plain',false,function(f){f[0].text().then(function(t){var a=$('#imp');if(a)a.value=t})})});
+}
+function profItems(){return [M('New',{act:newProf}),M('Duplicate',{act:dupProf}),M('Rename',{act:renameProf}),M('Remove',{act:removeProf}),'-',M('Import',{act:importProf}),M('Export',{act:exportProf}),'-'].concat(profs.map(function(p,i){return M(p.name,{chk:i===profIdx,act:function(){if(i!==profIdx)switchProf(i)}})}))}
+
+function advAudio(){
+  var rows=mixer.map(function(c,i){return '<div class="fr"><b>'+esc(c.n)+'</b><span><input type="text" inputmode="numeric" id="aav'+i+'" value="'+Math.round(c.v)+'" style="width:56px"> % &nbsp;<label><input type="checkbox" id="aam'+i+'"'+(c.mute?' checked':'')+'> Mute</label></span></div>'}).join('');
+  modal('Advanced Audio Properties','<div style="color:var(--dim)">Volume is 0 to 100%.</div>'+rows,[['OK',function(m){mixer.forEach(function(c,i){c.v=num($('#aav'+i,m).value,c.v,0,100);c.mute=$('#aam'+i,m).checked});renderMixer()}],['Cancel']]);
+}
+function info(title,html){modal(title,html,[['OK']])}
+
+var immersive=false;
+function setFull(on){
+  immersive=on;
+  var P=isNative()&&nativePlugin('ScreenRecorder');
+  if(P&&P.setImmersive){try{P.setImmersive({enabled:on}).catch(function(){})}catch(e){}}
+  try{
+    if(on){var d=document.documentElement,r=d.requestFullscreen||d.webkitRequestFullscreen;if(r){var p=r.call(d);if(p&&p.catch)p.catch(function(){})}}
+    else if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();
+  }catch(e){}
+  setTimeout(fit,200);setTimeout(fit,600);
+}
+function toggleFull(){setFull(!(document.fullscreenElement||immersive))}
+
+var cdocks=[],cdId=0;
+function cdEl(id){return document.querySelector('.cdock[data-id="'+id+'"]')}
+function showCdock(d){
+  var old=cdEl(d.id);if(old)old.remove();
+  var p=document.createElement('div');p.className='cdock';p.setAttribute('data-id',d.id);
+  p.style.cssText='position:fixed;right:8px;top:48px;width:min(380px,60vw);height:62vh;z-index:60;background:#1b1c23;border:1px solid #3d4150;display:flex;flex-direction:column;box-shadow:0 4px 18px rgba(0,0,0,.5)';
+  p.innerHTML='<div class="cdh" style="display:flex;align-items:center;gap:6px;padding:4px 8px;background:#2b2e3a;color:#eee;font-size:13px;touch-action:none"><span class="cdt" style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"></span><span class="cdx" style="padding:2px 8px;cursor:pointer">\u2715</span></div><iframe style="flex:1;border:0;background:#fff" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>';
+  $('.cdt',p).textContent=d.name;$('iframe',p).src=d.url;
+  $('.cdx',p).addEventListener('click',function(){p.remove()});
+  var h=$('.cdh',p),sx=0,sy=0,ox=0,oy=0,drag=false;
+  h.addEventListener('pointerdown',function(e){if(e.target.className==='cdx')return;drag=true;var r=p.getBoundingClientRect();sx=e.clientX;sy=e.clientY;ox=r.left;oy=r.top;try{h.setPointerCapture(e.pointerId)}catch(x){}});
+  h.addEventListener('pointermove',function(e){if(!drag)return;p.style.right='auto';p.style.left=(ox+e.clientX-sx)+'px';p.style.top=(oy+e.clientY-sy)+'px'});
+  h.addEventListener('pointerup',function(){drag=false});
+  document.body.appendChild(p);
+}
+function cdMenu(d){return M(d.name,{chk:!!cdEl(d.id),act:function(){var el=cdEl(d.id);if(el)el.remove();else showCdock(d)}})}
+function manageDocks(){
+  var rows=cdocks.length?cdocks.map(function(d){return '<div class="fr"><b>'+esc(d.name)+'</b><span class="v" data-o="'+d.id+'" style="background:var(--sel)">Open</span><span class="v" data-r="'+d.id+'">Remove</span></div>'}).join(''):'<div style="color:var(--dim)">No custom docks yet.</div>';
+  var m=modal('Custom Browser Docks','<div style="color:var(--dim)">Add a web page as a floating dock (chat, stats, a dashboard...). Drag its title bar to move it.</div>'+rows+'<div class="fr"><b>Name</b><input type="text" id="cdn" style="width:150px"></div><div class="fr"><b>URL</b><input type="text" id="cdu" placeholder="https://" style="width:150px"></div>',
+  [['Add',function(m){var n=$('#cdn',m).value.trim(),u=normUrl($('#cdu',m).value);if(!n||!u){toast('Enter a name and a valid web address');return false}var d={id:++cdId,name:n.slice(0,40),url:u};cdocks.push(d);showCdock(d)}],['Close']]);
+  [].forEach.call(m.querySelectorAll('[data-o]'),function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-o');var d=cdocks.filter(function(x){return String(x.id)===id})[0];closeModal();if(d)showCdock(d)})});
+  [].forEach.call(m.querySelectorAll('[data-r]'),function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-r');cdocks=cdocks.filter(function(x){return String(x.id)!==id});var el=cdEl(id);if(el)el.remove();closeModal();manageDocks()})});
+}
+
+function autoConfig(){
+  var md=navigator.mediaDevices,nat=isNative();
+  var caps=[['Android app',nat],['Screen recording',nat||!!(md&&md.getDisplayMedia)],['Camera',!!(md&&md.getUserMedia)],['Microphone',!!(md&&md.getUserMedia)],['Video encoder',typeof MediaRecorder!=='undefined'],['Share sheet',!!navigator.share]];
+  var rows=caps.map(function(c){return '<div class="fr"><b>'+c[0]+'</b><span class="v">'+(c[1]?'Ready':'Not available')+'</span></div>'}).join('');
+  modal('Auto-Configuration Wizard','<div style="color:var(--dim)">Checked what this device can do:</div>'+rows+'<div>'+(nat?'Everything needed for recording is ready. Recordings are saved as MP4.':'For whole-screen recording on a phone, install the Android app.')+'</div>',[['OK']]);
+}
+var asw={on:false,sec:10,iv:null};
+function autoSwitch(){
+  modal('Automatic Scene Switcher','<div style="color:var(--dim)">Cycles through your scenes on a timer.</div><div class="fr"><b>Switch automatically</b><input type="checkbox" id="aon"'+(asw.on?' checked':'')+'></div>'+fld('asec','Seconds per scene',asw.sec),
+  [['OK',function(m){
+    asw.sec=Math.round(num($('#asec',m).value,10,2,3600));asw.on=$('#aon',m).checked;clearInterval(asw.iv);asw.iv=null;
+    if(asw.on){
+      if(scenes.length<2){asw.on=false;toast('Add a second scene first');return}
+      asw.iv=setInterval(function(){if(scenes.length>1)pickScene((selScene+1)%scenes.length)},asw.sec*1000);toast('Automatic scene switcher on');
+    }else toast('Automatic scene switcher off');
+  }],['Cancel']]);
+}
+var scripts=[],scId=0;
+var obsApi={
+  scenes:function(){return scenes.map(function(s){return s.name})},
+  switchScene:function(n){for(var i=0;i<scenes.length;i++)if(scenes[i].name===n){pickScene(i);return true}return false},
+  toast:function(m){toast(String(m))},
+  setVolume:function(n,p){mixer.forEach(function(c){if(c.n===n)c.v=num(p,c.v,0,100)});renderMixer()},
+  mute:function(n,b){mixer.forEach(function(c){if(c.n===n)c.mute=!!b});renderMixer()},
+  log:function(m){lg('script',m)}
+};
+function runScript(s){try{new Function('obs',s.code)(obsApi);lg('script','ran '+s.name)}catch(e){toast('Script error: '+e.message);lg('error','script '+s.name+': '+e.message)}}
+function manageScripts(){
+  var rows=scripts.length?scripts.map(function(s){return '<div class="fr"><b>'+esc(s.name)+'</b><span class="v" data-run="'+s.id+'" style="background:var(--sel)">Run</span><span class="v" data-del="'+s.id+'">Delete</span></div>'}).join(''):'<div style="color:var(--dim)">No scripts yet.</div>';
+  var m=modal('Scripts','<div style="color:var(--dim)">Small JavaScript snippets. Available: obs.scenes(), obs.switchScene(name), obs.toast(text), obs.setVolume(name, 0-100), obs.mute(name, true/false). Only run scripts you wrote or trust.</div>'+rows+'<div class="fr"><b>Name</b><input type="text" id="scn" style="width:150px"></div><textarea id="scc" placeholder="obs.switchScene(&quot;Scene&quot;)" style="'+TAREA+';height:90px"></textarea>',
+  [['Add',function(m){var n=$('#scn',m).value.trim(),c=$('#scc',m).value;if(!n||!c.trim()){toast('Enter a name and some code');return false}scripts.push({id:++scId,name:n.slice(0,40),code:c.slice(0,5000)});toast('Script added')}],['Close']]);
+  [].forEach.call(m.querySelectorAll('[data-run]'),function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-run');var s=scripts.filter(function(x){return String(x.id)===id})[0];closeModal();if(s)runScript(s)})});
+  [].forEach.call(m.querySelectorAll('[data-del]'),function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-del');scripts=scripts.filter(function(x){return String(x.id)!==id});closeModal();manageScripts()})});
+}
+
 /* ---------- transforms, undo/redo, stats, output timer, scene collections ---------- */
 function stamp(){var d=new Date();return d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate())+'-'+pad(d.getHours())+pad(d.getMinutes())+pad(d.getSeconds())}
 function num(v,d,lo,hi){v=parseFloat(v);if(isNaN(v))v=d;return Math.max(lo,Math.min(hi,v))}
@@ -490,39 +665,39 @@ function checkMissing(){
 function menuDef(){
   var hasS=selSrc>-1;
   var NAF=function(){toast(NA)};
-  var link=function(u){return function(){var B=isNative()&&nativePlugin('Browser');if(B)B.open({url:u});else window.open(u,'_blank','noopener')}};
+  var link=function(u){return function(){openUrl(u)}};
   var dock=function(l,k){return M(l,{chk:st.docks[k],act:function(){st.docks[k]=!st.docks[k];applyLayout()}})};
   var tf=function(l,k){return M(l,{k:k,act:function(){tfAct(l)}})};
   var mv=function(l,k,m){return M(l,{k:k,act:function(){moveSrcTo(m)}})};
-  var prof=function(){return [M('New',{act:NAF}),M('Duplicate',{act:NAF}),M('Rename',{act:NAF}),M('Remove',{act:NAF}),'-',M('Import',{act:NAF}),M('Export',{act:NAF})]};
-  var D={};
-  D['File']=[M('Show Recordings',{act:showRecordings}),M('Remux Recordings',{act:NAF}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:NAF}),M('Show Profile Folder',{act:NAF}),'-',M('Exit',{act:confirmExit})];
+    var D={};
+  D['File']=[M('Show Recordings',{act:showRecordings}),M('Remux Recordings',{act:function(){info('Remux Recordings','<div>Remuxing is not needed on your phone. The Android app saves recordings straight to MP4 in Movies/OBS Studio.</div>')}}),'-',M('Settings',{act:openSettings}),M('Show Settings Folder',{act:function(){info('Settings Folder','<div>Settings live inside the app instead of in a folder, so there is nothing to open. Use Profile > Export to save a copy.</div>')}}),M('Show Profile Folder',{act:function(){info('Profile Folder','<div>Profiles live inside the app instead of in a folder. Use Profile > Export to save one, and Import to bring it back.</div>')}}),'-',M('Exit',{act:confirmExit})];
   D['Edit']=[M('Undo',{k:'Ctrl+Z',dis:!undoS.length,act:undo}),M('Redo',{k:'Ctrl+Y',dis:!redoS.length,act:redo}),'-',
     M('Copy',{k:'Ctrl+C',dis:!hasS,act:function(){clip=JSON.parse(JSON.stringify(scenes[selScene].sources[selSrc]))}}),M('Paste (Reference)',{k:'Ctrl+V',dis:!clip,act:pasteSrc}),M('Paste (Duplicate)',{dis:!clip,act:pasteSrc}),'-',
     M('Copy Filters',{dis:!hasS}),M('Paste Filters',{dis:1}),'-',
     M('Transform',{dis:!hasS,sub:[tf('Edit Transform...','Ctrl+E'),tf('Reset Transform','Ctrl+R'),'-',tf('Rotate 90 degrees CW'),tf('Rotate 90 degrees CCW'),tf('Rotate 180 degrees'),'-',tf('Flip Horizontal'),tf('Flip Vertical'),'-',tf('Fit to screen','Ctrl+F'),tf('Stretch to screen','Ctrl+S'),tf('Center to screen','Ctrl+D'),tf('Vertical center'),tf('Horizontal center')]}),
     M('Order',{dis:!hasS,sub:[mv('Move Up','Ctrl+Up','up'),mv('Move Down','Ctrl+Down','down'),mv('Move to Top','Ctrl+Home','top'),mv('Move to Bottom','Ctrl+End','bottom')]}),
-    M('Preview Scaling',{sub:[M('Scale to Window',{chk:true,act:NAF}),M('Canvas (1920x1080, 16:9)',{act:NAF}),M('Output (1280x720, 16:9)',{act:NAF})]}),
+    M('Preview Scaling',{sub:[M('Scale to Window',{chk:true,act:function(){toast('The preview always fits your screen on phones')}}),M('Canvas (1920x1080, 16:9)',{act:function(){toast('The preview always fits your screen on phones')}}),M('Output (1280x720, 16:9)',{act:function(){toast('The preview always fits your screen on phones')}})]}),
     M('Lock Preview',{chk:st.lockPrev,act:function(){st.lockPrev=!st.lockPrev}}),'-',
-    M('Advanced Audio Properties',{act:NAF})];
-  D['View']=[M('Always On Top',{chk:st.aot,act:NAF}),M('Fullscreen Interface',{k:'F11',act:function(){$('#wMax').click()}}),'-',
+    M('Advanced Audio Properties',{act:advAudio})];
+  D['View']=[M('Always On Top',{chk:st.aot,act:function(){info('Always On Top','<div>Android does not let an app stay on top of other apps without a special overlay permission, so this is not available.</div><div style=\"color:var(--dim)\">Tip: Fullscreen Interface keeps OBS in front.</div>')}}),M('Fullscreen Interface',{k:'F11',act:function(){$('#wMax').click()}}),'-',
     M('Multiview',{sub:[M('Windowed',{act:NAF}),M('Fullscreen',{act:NAF})]}),'-',
     M('Source Toolbar',{chk:st.srcTB,act:function(){st.srcTB=!st.srcTB;applyLayout()}}),
     M('Status Bar',{chk:st.status,act:function(){st.status=!st.status;applyLayout()}}),
     M('Scene List Mode',{chk:st.sceneList,act:function(){st.sceneList=!st.sceneList;$('#sceneList').classList.toggle('grid',st.sceneList)}})];
   D['Docks']=[dock('Scenes','scenes'),dock('Sources','sources'),dock('Audio Mixer','audio'),dock('Scene Transitions','trans'),dock('Controls','ctrl'),M('Stats',{act:showStats}),'-',
-    M('Custom Browser Docks...',{act:NAF}),'-',
+    M('Custom Browser Docks...',{act:manageDocks}),'-',
     M('Lock UI',{chk:st.lockUI,act:function(){st.lockUI=!st.lockUI}}),
     M('Reset UI',{act:function(){st.docks={scenes:true,sources:true,audio:true,trans:true,ctrl:true};st.srcTB=true;st.status=true;st.lockUI=false;applyLayout()}})];
-  D['Profile']=prof().concat(['-',M('Untitled',{chk:true})]);
+  D['Profile']=profItems();
   D['Scene Collection']=[M('New',{act:newColl}),M('Duplicate',{act:dupColl}),M('Rename',{act:renameColl}),M('Remove',{act:removeColl}),'-',M('Import',{act:importColl}),M('Export',{act:exportColl}),M('Check for Missing Files',{act:checkMissing}),'-'].concat(colls.map(function(c,i){return M(c.name,{chk:i===collIdx,act:function(){if(i!==collIdx)loadColl(i)}})}));
-  D['Tools']=[M('Auto-Configuration Wizard',{act:NAF}),M('WebSocket Server Settings',{act:NAF}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:NAF}),M('Automatic Scene Switcher',{act:NAF})];
-  D['Help']=[M('Help Portal',{act:link('https://obsproject.com/kb')}),M('Visit Website',{act:link('https://obsproject.com')}),M('Join Discord Server',{act:link('https://obsproject.com/discord')}),'-',
-    M('What\u2019s New',{act:link('https://obsproject.com/blog/obs-studio-28-release-notes')}),
-    M('Log Files',{sub:[M('Show Log Files',{act:NAF}),M('Upload Current Log File',{act:NAF}),M('Upload Last Log File',{act:NAF}),M('View Current Log',{act:NAF})]}),
-    M('Crash Reports',{sub:[M('Show Crash Reports',{act:NAF}),M('Upload Last Crash Report',{act:NAF})]}),
-    M('Check For Updates',{act:NAF}),'-',
-    M('About',{act:function(){modal('About OBS Studio','<div>OBS Studio 28.0.0 (64-bit, windows)</div><div style=\"color:var(--dim)\">Fan-made web recreation of the OBS Studio interface. Not the real OBS.</div>',[['OK']])}})];
+  D['Tools']=[M('Auto-Configuration Wizard',{act:autoConfig}),M('WebSocket Server Settings',{act:function(){info('WebSocket Server Settings','<div>A phone app cannot run a WebSocket server, so remote control from other apps is not possible here.</div>')}}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:manageScripts}),M('Automatic Scene Switcher',{act:autoSwitch})];
+  D['Help']=[M('Help Portal',{act:link(REPO_URL+'#readme')}),M('Visit Website',{act:link(SITE_URL)}),M('Join Discord Server',{act:function(){toast('Discord server is not working yet')}}),'-',
+    M('What\u2019s New',{act:link(REPO_URL+'/releases')}),
+    M('Log Files',{sub:[M('Show Log Files',{act:showLogFiles}),M('Upload Current Log File',{act:function(){shareText('OBS Studio log',appLog.join('\n')||'(empty)')}}),M('Upload Last Log File',{act:function(){if(!prevLog.length){toast('No previous log yet');return}shareText('OBS Studio last log',prevLog.join('\n'))}}),M('View Current Log',{act:function(){textModal('Current Log',appLog.join('\n')||'(empty)')}})]}),
+    M('Crash Reports',{sub:[M('Show Crash Reports',{act:function(){textModal('Crash Reports',crashText())}}),M('Upload Last Crash Report',{act:lastCrash})]}),
+    M('Check For Updates',{act:checkUpdates}),'-',
+    M('About',{act:showAbout})];
+  if(cdocks.length)D['Docks'].splice.apply(D['Docks'],[8,0].concat(cdocks.map(cdMenu)));
   return D;
 }
 function buildList(items,cls){
@@ -925,15 +1100,12 @@ $('#bSet').addEventListener('click',openSettings);
 $('#bExit').addEventListener('click',confirmExit);
 $('#wX').addEventListener('click',confirmExit);
 $('#wMin').addEventListener('click',function(){toast(NA)});
-$('#wMax').addEventListener('click',function(){
-  var d=document.documentElement;
-  if(document.fullscreenElement){document.exitFullscreen&&document.exitFullscreen()}else{try{var p=d.requestFullscreen&&d.requestFullscreen();if(p&&p.catch)p.catch(function(){})}catch(e){}}
-});
+$('#wMax').addEventListener('click',toggleFull);
 function confirmExit(){
   modal('Exit OBS?','Are you sure you want to exit OBS?',[['Yes',function(){
     streaming=recording=vcam=false;renderControls();
     stage.style.display='none';splash.style.display='flex';
-    try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}
+    try{setFull(false)}catch(e){}
   }],['No']]);
 }
 

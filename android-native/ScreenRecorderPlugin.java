@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.media.projection.MediaProjectionManager;
+import android.view.View;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
@@ -129,5 +130,33 @@ public class ScreenRecorderPlugin extends Plugin {
         JSObject o = new JSObject();
         o.put("recording", ScreenRecordService.running);
         call.resolve(o);
+    }
+
+    static boolean immersiveOn = false;
+
+    static void applyImmersive(Activity a) {
+        int flags = View.SYSTEM_UI_FLAG_VISIBLE;
+        if (immersiveOn) {
+            flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        }
+        a.getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
+
+    @PluginMethod
+    public void setImmersive(final PluginCall call) {
+        immersiveOn = call.getBoolean("enabled", true);
+        final Activity a = getActivity();
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                applyImmersive(a);
+                call.resolve();
+            }
+        });
     }
 }

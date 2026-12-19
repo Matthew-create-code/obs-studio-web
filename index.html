@@ -327,6 +327,61 @@ function applyLayout(){
   $('#props').style.display=st.srcTB?'':'none';
   $('#status').style.display=st.status?'':'none';
 }
+/* ---------- mixer: real mic gain/mute, phone volume, recordings ---------- */
+var phoneVolReady=false,lastPhoneSet=-1;
+function nativeSR(){return isNative()&&nativePlugin('ScreenRecorder')}
+function mixApply(){
+  var c=mixer[1],R=nativeSR();
+  if(c){
+    var g=c.mute?0:c.v/100;
+    if(micGainNode){try{micGainNode.gain.value=g}catch(e){}}
+    if(R&&R.setMic){try{R.setMic({gain:g,muted:!!c.mute}).catch(function(){})}catch(e){}}
+  }
+  var p=mixer[0];
+  if(p&&phoneVolReady&&R&&R.setVolume){
+    var pv=p.mute?0:Math.round(p.v);
+    if(pv!==lastPhoneSet){lastPhoneSet=pv;try{R.setVolume({percent:pv}).catch(function(){})}catch(e){}}
+  }
+}
+function updateChUI(i){
+  var d=document.querySelectorAll('#mixer .ch')[i],c=mixer[i];if(!d||!c)return;
+  var r=d.querySelector('input'),b=d.querySelector('.dbv'),m=d.querySelector('.mu');
+  if(r&&document.activeElement!==r)r.value=c.v;
+  if(b)b.textContent=db(c.v)+' dB';
+  if(m)m.innerHTML=ic(c.mute?'mute':'spk');
+}
+function syncPhoneVol(){
+  var R=nativeSR();
+  if(!R||!R.getVolume){phoneVolReady=true;return}
+  R.getVolume().then(function(r){
+    var c=mixer[0];if(!c)return;
+    var pct=Math.round((r&&r.percent)||0),expected=c.mute?0:Math.round(c.v);
+    if(!phoneVolReady||Math.abs(pct-expected)>=2){
+      if(pct===0&&phoneVolReady){c.mute=true}else{c.mute=false;c.v=pct}
+      lastPhoneSet=pct;updateChUI(0);
+    }
+    phoneVolReady=true;
+  }).catch(function(){phoneVolReady=true});
+}
+if(isNative())setInterval(syncPhoneVol,1500);
+
+function fmtSize(b){b=+b||0;return b>=1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB'}
+function fmtDur(ms){var s=Math.round((+ms||0)/1000);return Math.floor(s/60)+':'+pad(s%60)}
+function openRec(uri){
+  var R=nativeSR();
+  if(!R||!R.openRecording){toast('Open the Movies/OBS Studio folder in your Gallery');return}
+  R.openRecording({uri:uri}).catch(function(e){toast((e&&e.message)||'No video player found')});
+}
+function savedPrompt(uri){
+  if(!uri)return;
+  modal('Recording saved','<div>Your recording is saved in Movies/OBS Studio.</div>',[['Open recording',function(){openRec(uri)}],['Close']]);
+}
+function recsModal(list){
+  var rows=list.length?list.map(function(x,i){return '<div class="fr" data-i="'+i+'" style="cursor:pointer"><b>'+esc(x.name)+'</b><span class="v" style="background:var(--sel)">Play</span></div><div style="color:var(--dim);font-size:11px;margin:-2px 0 6px">'+fmtSize(x.size)+(x.duration?' \u00b7 '+fmtDur(x.duration):'')+'</div>'}).join(''):'<div>No recordings yet. Press Start Recording, then Stop.</div>';
+  var m=modal('Recordings','<div style="color:var(--dim)">Tap a recording to play it. They are saved in Movies/OBS Studio.</div>'+rows,[['Close']]);
+  [].forEach.call(m.querySelectorAll('[data-i]'),function(r){r.addEventListener('click',function(){var x=list[+r.getAttribute('data-i')];if(x)openRec(x.uri)})});
+}
+
 /* ---------- logs, crash reports, updates, profiles, tools, docks, fullscreen ---------- */
 var REPO_URL='https://github.com/Matthew-create-code/obs-studio-web';
 var SITE_URL='https://matthew-create-code.github.io/obs-studio-web/';
@@ -390,12 +445,12 @@ function checkUpdates(){
 
 var profs=[{name:'Untitled',data:null}],profIdx=0;
 var PDEF={st:{srcTB:true,status:true,lockUI:false,lockPrev:false,sceneList:false,docks:{scenes:true,sources:true,audio:true,trans:true,ctrl:true}},mixer:[{n:'Desktop Audio',v:80,mute:false},{n:'Mic/Aux',v:100,mute:false},{n:'Video',v:100,mute:false}],outT:{stream:0,rec:0}};
-function profSnap(){return JSON.parse(JSON.stringify({st:{srcTB:st.srcTB,status:st.status,lockUI:st.lockUI,lockPrev:st.lockPrev,sceneList:st.sceneList,docks:st.docks},mixer:mixer.filter(function(c){return !c.sid}).map(function(c){return {n:c.n,v:c.v,mute:c.mute}}),outT:{stream:outT.stream,rec:outT.rec}}))}
+function profSnap(){return JSON.parse(JSON.stringify({st:{srcTB:st.srcTB,status:st.status,lockUI:st.lockUI,lockPrev:st.lockPrev,sceneList:st.sceneList,docks:st.docks},mixer:mixer.filter(function(c){return !c.sid&&c.n!=='Desktop Audio'}).map(function(c){return {n:c.n,v:c.v,mute:c.mute}}),outT:{stream:outT.stream,rec:outT.rec}}))}
 function profApply(p){
   p=p||PDEF;var s=p.st||{};
   st.srcTB=s.srcTB!==false;st.status=s.status!==false;st.lockUI=!!s.lockUI;st.lockPrev=!!s.lockPrev;st.sceneList=!!s.sceneList;
   var dk=s.docks||{};['scenes','sources','audio','trans','ctrl'].forEach(function(k){st.docks[k]=dk[k]!==false});
-  (p.mixer||[]).forEach(function(x){if(!x||typeof x.n!=='string')return;mixer.forEach(function(c){if(!c.sid&&c.n===x.n){c.v=num(x.v,c.v,0,100);c.mute=!!x.mute}})});
+  (p.mixer||[]).forEach(function(x){if(!x||typeof x.n!=='string')return;mixer.forEach(function(c){if(!c.sid&&c.n===x.n&&c.n!=='Desktop Audio'){c.v=num(x.v,c.v,0,100);c.mute=!!x.mute}})});
   outT.stream=Math.round(num(p.outT&&p.outT.stream,0,0,86400));outT.rec=Math.round(num(p.outT&&p.outT.rec,0,0,86400));
   $('#sceneList').classList.toggle('grid',st.sceneList);applyLayout();renderMixer();
 }
@@ -586,8 +641,10 @@ function outputTimer(){
 
 var recList=[];
 function showRecordings(){
-  var h=recList.length?recList.map(function(r){return '<div class="fr"><b>'+esc(r.name)+'</b>'+(r.native?'<span class="v">Movies/OBS Studio</span>':'<a class="v" href="'+esc(r.url)+'" download="'+esc(r.name)+'" style="color:inherit">Save</a>')+'</div>'}).join(''):'<div>No recordings yet in this session.</div>';
-  modal('Recordings',h+(isNative()?'<div style="color:var(--dim)">Recordings are saved in your phone\u2019s Movies/OBS Studio folder.</div>':''),[['Close']]);
+  var R=nativeSR();
+  if(R&&R.listRecordings){R.listRecordings().then(function(r){recsModal((r&&r.recordings)||[])}).catch(function(){recsModal([])});return}
+  var h=recList.length?recList.map(function(r){return '<div class="fr"><b>'+esc(r.name)+'</b><a class="v" href="'+esc(r.url)+'" download="'+esc(r.name)+'" style="color:inherit">Save</a></div>'}).join(''):'<div>No recordings yet in this session.</div>';
+  modal('Recordings',h,[['Close']]);
 }
 
 var colls=[{name:'Untitled',data:null}],collIdx=0;
@@ -925,10 +982,11 @@ function renderMixer(){
     var d=document.createElement('div');d.className='ch';
     d.innerHTML='<div class="top"><span>'+c.n+'</span><span class="dbv">'+db(c.v)+' dB</span></div><div class="meter"><div class="tk"></div><div class="cv" style="width:0%"></div></div>'+sc+
       '<div class="vr"><input type="range" min="0" max="100" value="'+c.v+'"><div class="ib mu">'+ic(c.mute?'mute':'spk')+'</div><div class="ib">'+ic('dots')+'</div></div>';
-    $('input',d).addEventListener('input',function(e){c.v=+e.target.value;$('.dbv',d).textContent=db(c.v)+' dB'});
-    $('.mu',d).addEventListener('click',function(){c.mute=!c.mute;$('.mu',d).innerHTML=ic(c.mute?'mute':'spk')});
+    $('input',d).addEventListener('input',function(e){c.v=+e.target.value;$('.dbv',d).textContent=db(c.v)+' dB';mixApply()});
+    $('.mu',d).addEventListener('click',function(){c.mute=!c.mute;$('.mu',d).innerHTML=ic(c.mute?'mute':'spk');mixApply()});
     m.appendChild(d);
   });
+  mixApply();
 }
 function renderControls(){
   $('#bStream').textContent=streaming?'Stop Streaming':'Start Streaming';
@@ -1103,6 +1161,8 @@ $('#wMin').addEventListener('click',function(){toast(NA)});
 $('#wMax').addEventListener('click',toggleFull);
 function confirmExit(){
   modal('Exit OBS?','Are you sure you want to exit OBS?',[['Yes',function(){
+    var A=isNative()&&nativePlugin('App'),RS=nativeSR();
+    if(A&&A.exitApp){var done=function(){try{A.exitApp()}catch(e){}};if(recording&&RS){RS.stop().then(done,done)}else done();return}
     streaming=recording=vcam=false;renderControls();
     stage.style.display='none';splash.style.display='flex';
     try{setFull(false)}catch(e){}
@@ -1163,12 +1223,12 @@ var account=null;try{account=JSON.parse(localStorage.getItem('obs_account')||'nu
 function saveAccount(a){account=a;try{if(a)localStorage.setItem('obs_account',JSON.stringify(a));else localStorage.removeItem('obs_account')}catch(e){}}
 function gClientId(){return (window.OBS_CONFIG&&window.OBS_CONFIG.googleClientId)||''}
 
-var micStream=null,actx=null,micAn=null,micData=null,micLvl=0,wl=null;
+var micStream=null,actx=null,micAn=null,micData=null,micLvl=0,wl=null,micGainNode=null;
 function setupMeter(s){
   try{
     actx=new (window.AudioContext||window.webkitAudioContext)();
     var node=actx.createMediaStreamSource(s);
-    micAn=actx.createAnalyser();micAn.fftSize=512;node.connect(micAn);
+    micGainNode=actx.createGain();micAn=actx.createAnalyser();micAn.fftSize=512;node.connect(micGainNode);micGainNode.connect(micAn);mixApply();
     micData=new Uint8Array(micAn.fftSize);
     if(actx.resume)actx.resume();
     meterLoop();
@@ -1183,7 +1243,7 @@ function meterLoop(){
   var cvs=document.querySelectorAll('#mixer .cv');
   mixer.forEach(function(c,k){
     if(k!==1&&!c.mic)return;
-    var g=c.mute?0:c.v/100,db=(rms*g)>0?20*Math.log10(rms*g):-100;
+    var g=1,db=(rms*g)>0?20*Math.log10(rms*g):-100;
     var frac=Math.max(0,Math.min(1,(db+60)/60));
     c.lvl=(c.lvl||0)*0.6+frac*0.4;
     if(cvs[k])cvs[k].style.width=(100-c.lvl*100)+'%';
@@ -1345,7 +1405,7 @@ function recClick(){
   var sr=isNative()&&nativePlugin('ScreenRecorder');
   if(sr&&shareOn){toast('Stop streaming first to record');return}
   if(sr){
-    sr.start({mic:true}).then(function(){recording=true;tRec=0;renderControls();toast('Recording your whole screen')}).catch(function(){toast('Screen recording was cancelled')});
+    mixApply();sr.start({mic:true}).then(function(){recording=true;tRec=0;renderControls();toast('Recording your whole screen')}).catch(function(e){toast(e&&/saving/i.test(e.message||'')?'Still saving the last recording...':'Screen recording was cancelled')});
     return;
   }
   var desktop=!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1369,7 +1429,7 @@ function recClick(){
 function stopRec(){
   var sr=isNative()&&nativePlugin('ScreenRecorder');
   if(sr){
-    sr.stop().then(function(){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Screen share ended')}else{toast('Saved to Movies/OBS Studio')}renderControls()}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
+    toast('Saving recording...');sr.stop().then(function(res){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Screen share ended')}else{toast('Saved to Movies/OBS Studio');savedPrompt(res&&res.uri)}renderControls()}).catch(function(){recording=false;renderControls();toast('Recording stopped')});
   }else if(webRec){
     try{webRec.stop()}catch(e){recording=false;renderControls()}
   }else{recording=false;renderControls()}
@@ -1421,8 +1481,8 @@ function stopShare(){
   var sr=nativePlugin('ScreenRecorder');if(sr)sr.stop().catch(function(){});
 }
 if(isNative()&&nativePlugin('ScreenRecorder')){
-  nativePlugin('ScreenRecorder').addListener('stopped',function(){
-    if(recording){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;toast('Saved to Movies/OBS Studio')}
+  nativePlugin('ScreenRecorder').addListener('stopped',function(ev){
+    if(recording){recList.push({name:'Screen recording '+stamp(),native:true,t:Date.now()});recording=false;toast('Saved to Movies/OBS Studio');savedPrompt(ev&&ev.uri)}
     if(shareOn){shareOn=false;if(streaming&&liveMode==='screen'){streaming=false;toast('Streaming stopped')}}
     renderControls();
   });
@@ -1441,6 +1501,8 @@ setInterval(function(){
 
 /* ---------- boot ---------- */
 renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();
+syncPhoneVol();
+openApp();
 })();
 if('serviceWorker' in navigator){window.addEventListener('load',function(){navigator.serviceWorker.register('sw.js').catch(function(){})})}
 </script>

@@ -35,3 +35,11 @@ if "FOREGROUND_SERVICE_MEDIA_PROJECTION" not in s:
     s = s.replace("</activity>", INTENT + "        </activity>", 1)
 open(M, "w", encoding="utf-8").write(s)
 print(s)
+
+# Embed the build number so the app's "Check For Updates" can compare versions.
+G = "android/app/build.gradle"
+g = open(G, encoding="utf-8").read()
+n = max(int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1"), 1)
+g = re.sub(r"versionCode\s+\d+", "versionCode %d" % n, g, count=1)
+g = re.sub(r'versionName\s+"[^"]*"', 'versionName "apk-%d"' % n, g, count=1)
+open(G, "w", encoding="utf-8").write(g)

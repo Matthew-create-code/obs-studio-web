@@ -2,12 +2,20 @@ package com.obsstudioweb.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.media.AudioManager;
 import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.view.View;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -43,6 +51,10 @@ public class ScreenRecorderPlugin extends Plugin {
     public void start(PluginCall call) {
         if (ScreenRecordService.running) {
             call.reject("Already recording");
+            return;
+        }
+        if (ScreenRecordService.busy) {
+            call.reject("Still saving the last recording");
             return;
         }
         boolean wantMic = call.getBoolean("mic", true);
@@ -158,5 +170,112 @@ public class ScreenRecorderPlugin extends Plugin {
                 call.resolve();
             }
         });
+    }
+
+    @PluginMethod
+    public void setMic(PluginCall call) {
+        Double g = call.getDouble("gain", 1.0);
+        double gv = g == null ? 1.0 : g.doubleValue();
+        if (gv < 0) gv = 0;
+        if (gv > 4) gv = 4;
+        ScreenRecordService.micGain = (float) gv;
+        Boolean m = call.getBoolean("muted", false);
+        ScreenRecordService.micMuted = m != null && m.booleanValue();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void getVolume(PluginCall call) {
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            JSObject o = new JSObject();
+            o.put("percent", max > 0 ? Math.round(cur * 100f / max) : 0);
+            call.resolve(o);
+        } catch (Exception e) {
+            call.reject("Volume unavailable");
+        }
+    }
+
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        try {
+            Integer p = call.getInt("percent", 50);
+            int pct = p == null ? 50 : p.intValue();
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(max * pct / 100f), 0);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not change the volume");
+        }
+    }
+
+    @PluginMethod
+    public void listRecordings(PluginCall call) {
+        JSArray arr = new JSArray();
+        Cursor c = null;
+        try {
+            ContentResolver cr = getContext().getContentResolver();
+            String[] proj = {
+                MediaStore.Video.Media._ID,
+                MediaStore.Video.Media.DISPLAY_NAME,
+                MediaStore.Video.Media.SIZE,
+                MediaStore.Video.Media.DATE_ADDED,
+                MediaStore.Video.Media.DURATION
+            };
+            String sel;
+            String[] args;
+            if (Build.VERSION.SDK_INT >= 29) {
+                sel = MediaStore.Video.Media.RELATIVE_PATH + " LIKE ?";
+                args = new String[] { "Movies/OBS Studio%" };
+            } else {
+                sel = MediaStore.Video.Media.DISPLAY_NAME + " LIKE ?";
+                args = new String[] { "OBS_%" };
+            }
+            c = cr.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, proj, sel, args,
+                MediaStore.Video.Media.DATE_ADDED + " DESC");
+            int n = 0;
+            while (c != null && c.moveToNext() && n < 100) {
+                JSObject o = new JSObject();
+                long id = c.getLong(0);
+                o.put("uri", ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString());
+                o.put("name", c.getString(1));
+                o.put("size", c.getLong(2));
+                o.put("added", c.getLong(3));
+                o.put("duration", c.getLong(4));
+                arr.put(o);
+                n++;
+            }
+        } catch (Exception e) {
+            call.reject("Could not read recordings");
+            return;
+        } finally {
+            if (c != null) c.close();
+        }
+        JSObject res = new JSObject();
+        res.put("recordings", arr);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void openRecording(PluginCall call) {
+        String u = call.getString("uri");
+        if (u == null || u.length() == 0) {
+            call.reject("No file");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse(u), "video/mp4");
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("No video player found");
+        }
     }
 }

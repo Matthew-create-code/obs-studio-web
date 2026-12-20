@@ -2,7 +2,7 @@ import os, re, shutil
 
 PKG = "android/app/src/main/java/com/obsstudioweb/app"
 os.makedirs(PKG, exist_ok=True)
-for f in ("MainActivity.java", "ScreenRecorderPlugin.java", "ScreenRecordService.java"):
+for f in ("MainActivity.java", "ScreenRecorderPlugin.java", "ScreenRecordService.java", "StreamService.java"):
     shutil.copy(os.path.join("android-native", f), os.path.join(PKG, f))
 
 RES_SRC = "assets/android-res"
@@ -30,6 +30,8 @@ if "FOREGROUND_SERVICE_MEDIA_PROJECTION" not in s:
     s = s.replace("</manifest>", extra + "</manifest>")
     s = s.replace("</application>",
         '        <service android:name=".ScreenRecordService" android:exported="false" '
+        'android:foregroundServiceType="mediaProjection|microphone" />\n'
+        '        <service android:name=".StreamService" android:exported="false" '
         'android:foregroundServiceType="mediaProjection|microphone" />\n    </application>')
     s = re.sub(r"<activity\b", '<activity android:screenOrientation="sensorLandscape"', s, count=1)
     s = s.replace("</activity>", INTENT + "        </activity>", 1)
@@ -43,3 +45,15 @@ n = max(int(os.environ.get("GITHUB_RUN_NUMBER", "1") or "1"), 1)
 g = re.sub(r"versionCode\s+\d+", "versionCode %d" % n, g, count=1)
 g = re.sub(r'versionName\s+"[^"]*"', 'versionName "apk-%d"' % n, g, count=1)
 open(G, "w", encoding="utf-8").write(g)
+
+# Streaming library (RTMP) from JitPack.
+ROOT = "android/build.gradle"
+rg = open(ROOT, encoding="utf-8").read()
+if "jitpack.io" not in rg:
+    rg, nsub = re.subn(r"(allprojects\s*\{\s*repositories\s*\{)", r"\1\n        maven { url 'https://jitpack.io' }", rg, count=1)
+    assert nsub == 1, "could not add jitpack to android/build.gradle"
+    open(ROOT, "w", encoding="utf-8").write(rg)
+g = open(G, encoding="utf-8").read()
+if "RootEncoder" not in g:
+    g = g.replace("dependencies {", "dependencies {\n    implementation 'com.github.pedroSG94.RootEncoder:library:2.4.4'", 1)
+    open(G, "w", encoding="utf-8").write(g)

@@ -194,7 +194,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
   </div>
   <div id="menubar"></div>
 
-  <div id="main"><div id="modeBar"><div class="mb on" id="mbScreen">Share Screen</div><div class="mb" id="mbCard">Black Screen</div><div class="mb" id="mbEdit" style="display:none">Edit</div></div><div id="pv"></div></div>
+  <div id="main"><div id="modeBar"><div class="mb on" id="mbScreen">Share Screen</div><div class="mb" id="mbCard">Black Screen</div><div class="mb" id="mbEdit" style="display:none">Edit</div><div class="mb" id="mbOv">Overlays</div></div><div id="pv"></div></div>
 
   <div id="props">
     <div class="nm" id="srcName">No source selected</div>
@@ -362,16 +362,6 @@ function renderCard(){
   if(card.img){var im=new Image();im.onload=function(){layout(im)};im.onerror=function(){layout(null)};im.src=card.img}else layout(null);
 }
 function pushCard(){var R=nativeSR();if(R&&nativeStream&&cardB64){try{R.setCard({png:cardB64}).catch(function(){})}catch(e){}}}
-function updateOverlay(){
-  var ov=document.querySelector('#pv .pvov'),src=null;
-  if(viewMode==='card')src=cardUrl;
-  else if(nativeStream&&liveFrame)src=liveFrame;
-  var cs=document.querySelectorAll('#pv .canvas'),c=cs[cs.length-1];
-  if(!src){if(ov)ov.remove();return}
-  if(!c)return;
-  if(!ov||ov.parentNode!==c){if(ov)ov.remove();ov=document.createElement('div');ov.className='pvov';ov.style.cssText='position:absolute;inset:0;z-index:30;background:#000';ov.innerHTML='<img style="width:100%;height:100%;object-fit:fill;display:block" alt="">';c.appendChild(ov)}
-  var im=ov.firstChild;if(im.getAttribute('src')!==src)im.src=src;
-}
 function setViewMode(m){
   viewMode=m;
   var a=$('#mbScreen'),b=$('#mbCard'),e=$('#mbEdit');
@@ -428,7 +418,7 @@ function streamKeyDialog(after){
 }
 function stopLive(){
   if(nativeStream){
-    var R=nativeSR();liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;
+    var R=nativeSR();liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;ovResetLive();
     renderControls();updateOverlay();toast('Streaming stopped');
     if(R){try{R.stopStream().catch(function(){})}catch(e){}}
     return;
@@ -436,16 +426,22 @@ function stopLive(){
   streaming=false;toast('Streaming stopped');renderControls();stopShare();
 }
 function startNativeLive(){
-  var R=nativeSR();
   if(recording){toast('Stop recording first');return}
   if(!streamCfg.key){streamKeyDialog(startNativeLive);return}
+  if(!preSkip){preLive(realStartLive);return}
+  realStartLive();
+}
+function realStartLive(){
+  var R=nativeSR();
+  if(recording){toast('Stop recording first');return}
   mixApply();
   if(viewMode==='card'&&!cardB64)renderCard();
+  renderOv();ovLastPush=ovB64;
   var url=streamCfg.server.replace(/\/+$/,'')+'/'+streamCfg.key,tok=++liveToken;
   toast('Starting stream...');
-  R.startStream({url:url,mode:viewMode,mic:true,card:cardB64||''}).then(function(){
+  R.startStream({url:url,mode:viewMode,mic:true,card:cardB64||'',overlay:ovB64||''}).then(function(){
     if(tok!==liveToken)return;
-    nativeStream=true;shareOn=true;streaming=true;tStream=0;liveMode='screen';renderControls();
+    nativeStream=true;shareOn=true;streaming=true;tStream=0;liveMode='screen';ovResetLive();renderControls();
   }).catch(function(e){
     var msg=(e&&e.message)||'';
     toast(/not implemented|unimplemented/i.test(msg)?'Install the newest APK to stream for real':(/Stop recording|Already|saving/i.test(msg)?msg:'Screen sharing was cancelled'));
@@ -465,13 +461,271 @@ if(isNative()){
       if(s==='starting'){toast('Connecting...')}
       else if(s==='connected'){toast('You\u2019re live!')}
       else if(s==='failed'||s==='stopped'){
-        var was=nativeStream;liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;
+        var was=nativeStream;liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;ovResetLive();
         renderControls();updateOverlay();
         if(s==='failed')toast(was?'Stream stopped: '+(why||'connection lost'):'Could not start the stream'+(why?': '+why:''));
       }
     });
     R9.addListener('frame',function(ev){if(ev&&ev.data){liveFrame='data:image/jpeg;base64,'+ev.data;updateOverlay()}});
   }
+}
+
+/* ---------- stream overlays: chat, viewers, subscribers, logo, text, clock, countdown ---------- */
+var OVT={chat:'Live chat',viewers:'Viewer count',subs:'Subscribers',image:'Logo / picture',text:'Text',clock:'Clock',countdown:'Countdown'};
+var OVP={tl:'Top-left',tc:'Top-center',tr:'Top-right',bl:'Bottom-left',bc:'Bottom-center',br:'Bottom-right'};
+var overlays=lsGet('obs_overlays',null)||[],ovId=0,ovUrl='',ovB64='',ovLastPush='',ovImgs={};
+overlays.forEach(function(o){if(o.id>ovId)ovId=o.id});
+var preSkip=!!lsGet('obs_preskip',false);
+var ytToken='',ytTokenAt=0;
+var ovData={chat:[],viewers:null,subs:null,videoId:'',chatId:'',pageToken:'',chatNext:0,viewNext:0,subNext:0,findNext:0};
+function saveOv(){lsSet('obs_overlays',overlays)}
+function ovResetLive(){ovData.videoId='';ovData.chatId='';ovData.pageToken='';ovData.chat=[];ovData.viewers=null;ovData.findNext=0;ovData.chatNext=0;ovData.viewNext=0}
+function ytValid(){return !!ytToken&&Date.now()-ytTokenAt<55*60000}
+function ovName(o){return (OVT[o.type]||o.type)+(o.type==='text'&&o.text?': '+String(o.text).slice(0,16):'')}
+function ovHas(t){return overlays.some(function(o){return o.on&&o.type===t})}
+function addOverlay(type){
+  var o={id:++ovId,type:type,on:true,pos:'tl',size:100};
+  if(type==='viewers'||type==='subs'){o.pos='tr'}
+  else if(type==='image'){o.pos='br';o.img=''}
+  else if(type==='text'){o.pos='bl';o.text='Welcome to my stream!';o.color='#ffffff';o.bg=true}
+  else if(type==='clock'){o.pos='tr';o.mode='elapsed'}
+  else if(type==='countdown'){o.pos='tc';o.minutes=5;o.label='Starting in';o.end=0}
+  overlays.push(o);saveOv();renderOv();return o;
+}
+
+// ---- YouTube data (chat, viewers, subscribers) ----
+function ytApi(path){
+  return fetch('https://www.googleapis.com/youtube/v3/'+path,{headers:{Authorization:'Bearer '+ytToken}}).then(function(r){
+    if(r.status===401){ytToken='';toast('YouTube session ended. Connect YouTube again');throw new Error('auth')}
+    if(!r.ok)throw new Error('http '+r.status);
+    return r.json();
+  });
+}
+function ytSetToken(t){ytToken=t;ytTokenAt=Date.now();ovData.findNext=0;ovData.subNext=0;toast('YouTube connected');ovTick()}
+function ytConnect(){
+  var cid=gClientId();
+  if(!cid){info('Connect YouTube','<div>Google sign-in is not set up for this app yet.</div>');return}
+  var scope='openid profile email https://www.googleapis.com/auth/youtube.readonly';
+  if(isNative()){
+    var B=nativePlugin('Browser');if(!B){toast(NA);return}
+    var state=Math.random().toString(36).slice(2)+Date.now().toString(36);
+    pendingAuth={platform:'YouTube',state:state,keep:true};
+    var redirect=location.origin+location.pathname.replace(/[^\/]*$/,'')+'oauth.html';
+    B.open({url:'https://accounts.google.com/o/oauth2/v2/auth?client_id='+encodeURIComponent(cid)+'&redirect_uri='+encodeURIComponent(redirect)+'&response_type=token&scope='+encodeURIComponent(scope)+'&state='+state+'&prompt=select_account'});
+    return;
+  }
+  loadGsi().then(function(){
+    var tc=google.accounts.oauth2.initTokenClient({client_id:cid,scope:scope,callback:function(r){if(!r||r.error||!r.access_token){toast('YouTube was not connected');return}ytSetToken(r.access_token)},error_callback:function(){toast('YouTube was not connected')}});
+    tc.requestAccessToken({prompt:''});
+  }).catch(function(){toast('Could not reach Google. Check your internet')});
+}
+function findBroadcast(){
+  ytApi('liveBroadcasts?part=id,snippet&broadcastStatus=active&maxResults=1').then(function(j){
+    var it=j&&j.items&&j.items[0];
+    if(it){ovData.videoId=it.id;ovData.chatId=(it.snippet&&it.snippet.liveChatId)||'';ovData.pageToken='';ovData.chat=[];ovData.chatNext=0;ovData.viewNext=0}
+  }).catch(function(){});
+}
+function pollChat(){
+  var q='liveChatMessages?liveChatId='+encodeURIComponent(ovData.chatId)+'&part=snippet,authorDetails&maxResults=20'+(ovData.pageToken?'&pageToken='+encodeURIComponent(ovData.pageToken):'');
+  ytApi(q).then(function(j){
+    (j.items||[]).forEach(function(m){var t=m.snippet&&m.snippet.displayMessage;if(t)ovData.chat.push({a:(m.authorDetails&&m.authorDetails.displayName)||'Viewer',t:t})});
+    if(ovData.chat.length>30)ovData.chat=ovData.chat.slice(-30);
+    ovData.pageToken=j.nextPageToken||ovData.pageToken;
+    ovData.chatNext=Date.now()+Math.max(j.pollingIntervalMillis||5000,8000);
+  }).catch(function(){});
+}
+function pollViewers(){
+  ytApi('videos?part=liveStreamingDetails&id='+encodeURIComponent(ovData.videoId)).then(function(j){
+    var d=j&&j.items&&j.items[0]&&j.items[0].liveStreamingDetails;
+    if(d&&d.concurrentViewers!=null)ovData.viewers=parseInt(d.concurrentViewers,10)||0;
+  }).catch(function(){});
+}
+function pollSubs(){
+  ytApi('channels?part=statistics&mine=true').then(function(j){
+    var s=j&&j.items&&j.items[0]&&j.items[0].statistics;
+    if(s&&!s.hiddenSubscriberCount&&s.subscriberCount!=null)ovData.subs=parseInt(s.subscriberCount,10)||0;
+  }).catch(function(){});
+}
+function ovTick(){
+  var now=Date.now();
+  if(ytToken&&!ytValid()){ytToken='';toast('YouTube session ended. Connect YouTube again')}
+  if(ytToken){
+    var wc=ovHas('chat'),wv=ovHas('viewers');
+    if((wc||wv)&&!ovData.videoId&&now>=ovData.findNext){ovData.findNext=now+10000;findBroadcast()}
+    if(wc&&ovData.chatId&&now>=ovData.chatNext){ovData.chatNext=now+8000;pollChat()}
+    if(wv&&ovData.videoId&&now>=ovData.viewNext){ovData.viewNext=now+30000;pollViewers()}
+    if(ovHas('subs')&&now>=ovData.subNext){ovData.subNext=now+300000;pollSubs()}
+  }
+  if(overlays.some(function(o){return o.on}))renderOv();else if(ovUrl)renderOv();
+}
+setInterval(ovTick,1000);
+
+// ---- drawing the overlay layer (one transparent 1280x720 picture) ----
+function rrect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.quadraticCurveTo(x+w,y,x+w,y+r);g.lineTo(x+w,y+h-r);g.quadraticCurveTo(x+w,y+h,x+w-r,y+h);g.lineTo(x+r,y+h);g.quadraticCurveTo(x,y+h,x,y+h-r);g.lineTo(x,y+r);g.quadraticCurveTo(x,y,x+r,y);g.closePath()}
+function ovBadge(g,text,o){
+  var fs=Math.round(34*o.size/100);g.font='bold '+fs+'px sans-serif';
+  var w=Math.ceil(g.measureText(text).width)+32,h=fs+20;
+  return {w:w,h:h,draw:function(x,y){
+    if(o.bg!==false){g.fillStyle='rgba(0,0,0,0.55)';rrect(g,x,y,w,h,12);g.fill()}
+    g.font='bold '+fs+'px sans-serif';g.textAlign='left';g.textBaseline='middle';g.fillStyle=o.color||'#ffffff';g.fillText(text,x+16,y+h/2);
+  }};
+}
+function ovChatItem(g,o){
+  var fs=Math.round(26*o.size/100),W=Math.round(520*o.size/100),pad=14,lh=Math.round(fs*1.3),lines=[];
+  g.font=fs+'px sans-serif';
+  var msgs=ovData.chat.slice(-6);
+  if(!msgs.length){lines.push({a:'',t:!ytValid()?'Connect YouTube to show chat':(ovData.chatId?'Waiting for chat...':'Chat will appear here when you are live')})}
+  else msgs.forEach(function(m){wrapText(g,m.a+': '+m.t,W-2*pad).forEach(function(l,i){lines.push({a:i===0?m.a:'',t:l})})});
+  var H=lines.length*lh+2*pad;
+  return {w:W,h:H,draw:function(x,y){
+    g.fillStyle='rgba(0,0,0,0.55)';rrect(g,x,y,W,H,14);g.fill();g.textAlign='left';g.textBaseline='top';
+    lines.forEach(function(ln,i){
+      var ty=y+pad+i*lh;
+      if(ln.a&&ln.t.indexOf(ln.a+':')===0){
+        g.font='bold '+fs+'px sans-serif';g.fillStyle='#8ab4f8';g.fillText(ln.a+':',x+pad,ty);
+        var aw=g.measureText(ln.a+': ').width;g.font=fs+'px sans-serif';g.fillStyle='#ffffff';g.fillText(ln.t.slice(ln.a.length+2),x+pad+aw,ty);
+      }else{g.font=fs+'px sans-serif';g.fillStyle='#ffffff';g.fillText(ln.t,x+pad,ty)}
+    });
+  }};
+}
+function ovImageItem(g,o){
+  if(!o.img)return {w:240,h:64,draw:function(x,y){g.fillStyle='rgba(0,0,0,0.45)';rrect(g,x,y,240,64,10);g.fill();g.font='24px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillStyle='#ffffff';g.fillText('Choose a picture',x+120,y+32)}};
+  var c=ovImgs[o.id];
+  if(!c||c.src!==o.img){c={src:o.img,img:new Image(),ready:false};c.img.onload=function(){c.ready=true;renderOv()};c.img.src=o.img;ovImgs[o.id]=c}
+  if(!c.ready)return null;
+  var w=Math.round(1280*0.14*o.size/100),h=Math.round(w*c.img.height/c.img.width);
+  return {w:w,h:h,draw:function(x,y){g.drawImage(c.img,x,y,w,h)}};
+}
+function mmss(s){return s>=3600?hms(s):pad(Math.floor(s/60))+':'+pad(s%60)}
+function ovItem(g,o){
+  var t=o.type;
+  if(t==='text')return ovBadge(g,o.text||'',o);
+  if(t==='clock'){var d=new Date();return ovBadge(g,o.mode==='elapsed'?'LIVE '+hms(tStream):pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()),o)}
+  if(t==='countdown'){var rem=o.end?Math.max(0,Math.ceil((o.end-Date.now())/1000)):Math.round((o.minutes||0)*60);return ovBadge(g,(o.end&&rem===0)?'Starting now!':(o.label||'')+' '+mmss(rem),o)}
+  if(t==='viewers')return ovBadge(g,ovData.viewers!=null?'\u25CF '+ovData.viewers.toLocaleString('en-US')+' watching':(ytValid()?'\u25CF \u2014 watching':'Connect YouTube'),o);
+  if(t==='subs')return ovBadge(g,ovData.subs!=null?ovData.subs.toLocaleString('en-US')+' subscribers':(ytValid()?'\u2014 subscribers':'Connect YouTube'),o);
+  if(t==='chat')return ovChatItem(g,o);
+  if(t==='image')return ovImageItem(g,o);
+  return null;
+}
+function setOv(url){
+  if(url===ovUrl)return;
+  ovUrl=url;ovB64=url?(url.split(',')[1]||''):'';
+  updateOverlay();
+  var R=nativeSR();
+  if(R&&nativeStream&&ovB64!==ovLastPush){ovLastPush=ovB64;try{R.setOverlay({png:ovB64}).catch(function(){})}catch(e){}}
+}
+function renderOv(){
+  var act=overlays.filter(function(o){return o.on});
+  if(!act.length){setOv('');return}
+  var cv=document.createElement('canvas');cv.width=1280;cv.height=720;
+  var g=cv.getContext&&cv.getContext('2d');
+  if(!g){setOv('');return}
+  var M=24,G=12,cur={tl:M,tc:M,tr:M,bl:M,bc:M,br:M};
+  act.forEach(function(o){
+    var it=ovItem(g,o);if(!it)return;
+    var pos=OVP[o.pos]?o.pos:'tl',top=pos.charAt(0)==='t',col=pos.charAt(1);
+    var x=col==='l'?M:col==='r'?1280-M-it.w:Math.round((1280-it.w)/2);
+    var y=top?cur[pos]:720-cur[pos]-it.h;
+    it.draw(x,y);cur[pos]+=it.h+G;
+  });
+  var url='';try{url=cv.toDataURL('image/png')}catch(e){}
+  setOv(url);
+}
+
+// ---- the preview layers: card or live screen underneath, overlays on top ----
+function updateOverlay(){
+  var base=null,top=null;
+  if(viewMode==='card'){base=cardUrl||null;top=ovUrl||null}
+  else if(nativeStream&&liveFrame){base=liveFrame}
+  else{top=ovUrl||null}
+  var ov=document.querySelector('#pv .pvov');
+  var cs=document.querySelectorAll('#pv .canvas'),c=cs[cs.length-1];
+  if(!base&&!top){if(ov)ov.remove();return}
+  if(!c)return;
+  if(!ov||ov.parentNode!==c){
+    if(ov)ov.remove();
+    ov=document.createElement('div');ov.className='pvov';ov.style.cssText='position:absolute;inset:0;z-index:30;pointer-events:none';
+    ov.innerHTML='<img class="pvb" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block" alt=""><img class="pvt" style="position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block" alt="">';
+    c.appendChild(ov);
+  }
+  var b=ov.querySelector('.pvb'),t=ov.querySelector('.pvt');
+  ov.style.background=base?'#000':'transparent';
+  if(base){if(b.getAttribute('src')!==base)b.src=base;b.style.display='block'}else{b.style.display='none'}
+  if(top){if(t.getAttribute('src')!==top)t.src=top;t.style.display='block'}else{t.style.display='none'}
+}
+
+// ---- panels ----
+function readImg(file,cb){
+  if(!file)return;
+  var fr=new FileReader();
+  fr.onload=function(){
+    var im=new Image();
+    im.onload=function(){
+      var s=Math.min(1,600/Math.max(im.width,im.height)),c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));
+      var g=c.getContext&&c.getContext('2d');
+      if(!g){cb(fr.result);return}
+      g.drawImage(im,0,0,c.width,c.height);
+      var u='';try{u=c.toDataURL('image/png')}catch(e){u=fr.result}
+      cb(u||fr.result);
+    };
+    im.onerror=function(){toast('Could not read that picture')};
+    im.src=fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+function pickOvImage(o,after){pickFiles('image/*',false,function(f){readImg(f[0],function(u){o.img=u;saveOv();renderOv();if(after)after()})})}
+function chipStyle(on){return on?'background:var(--sel)':'background:#3a3f4b'}
+function ovEdit(o,after){
+  var posOpts=Object.keys(OVP).map(function(k){return '<option value="'+k+'"'+(o.pos===k?' selected':'')+'>'+OVP[k]+'</option>'}).join('');
+  var h='<div class="fr"><b>Position</b><select id="oeP">'+posOpts+'</select></div>'+fld('oeS','Size (%)',o.size);
+  if(o.type==='text')h+='<div class="fr"><b>Text</b><input type="text" id="oeT" style="width:170px"></div><div class="fr"><b>Colour</b><input type="color" id="oeC"></div><div class="fr"><b>Dark background</b><input type="checkbox" id="oeB"'+(o.bg!==false?' checked':'')+'></div>';
+  if(o.type==='clock')h+='<div class="fr"><b>Shows</b><select id="oeM"><option value="elapsed"'+(o.mode==='elapsed'?' selected':'')+'>Time live</option><option value="time"'+(o.mode==='time'?' selected':'')+'>Time of day</option></select></div>';
+  if(o.type==='countdown')h+='<div class="fr"><b>Label</b><input type="text" id="oeL" style="width:150px"></div>'+fld('oeN','Minutes',o.minutes)+'<div class="fr"><b>Timer</b><span><span class="v" id="oeGo" style="background:var(--sel)">Start now</span> <span class="v" id="oeRs">Reset</span></span></div>';
+  if(o.type==='image')h+='<div class="fr"><b>Picture</b><span class="v" id="oeI" style="background:var(--sel)">Choose...</span></div>';
+  var m=modal(esc(OVT[o.type]||'Overlay'),h,[['OK',function(m){
+    o.pos=$('#oeP',m).value;o.size=Math.round(num($('#oeS',m).value,100,30,250));
+    if(o.type==='text'){o.text=$('#oeT',m).value.slice(0,120);o.color=$('#oeC',m).value||'#ffffff';o.bg=$('#oeB',m).checked}
+    if(o.type==='clock')o.mode=$('#oeM',m).value;
+    if(o.type==='countdown'){o.label=$('#oeL',m).value.slice(0,40);o.minutes=num($('#oeN',m).value,5,0,600)}
+    saveOv();renderOv();if(after)setTimeout(after,30);
+  }],['Cancel',function(){if(after)setTimeout(after,30)}]]);
+  if(o.type==='text'){$('#oeT',m).value=o.text||'';$('#oeC',m).value=/^#[0-9a-f]{6}$/i.test(o.color||'')?o.color:'#ffffff'}
+  if(o.type==='countdown'){
+    $('#oeL',m).value=o.label||'';
+    $('#oeGo',m).addEventListener('click',function(){var mins=num($('#oeN').value,o.minutes,0,600);o.minutes=mins;o.end=Date.now()+mins*60000;saveOv();renderOv();toast('Countdown started')});
+    $('#oeRs',m).addEventListener('click',function(){o.end=0;saveOv();renderOv();toast('Countdown reset')});
+  }
+  if(o.type==='image')$('#oeI',m).addEventListener('click',function(){pickOvImage(o,function(){var s=$('#oeI');if(s)s.textContent='Picture added'})});
+}
+function ovPanel(done){
+  var rows=overlays.length?overlays.map(function(o){return '<div class="fr"><b>'+esc(ovName(o))+'</b><span><span class="v" data-t="'+o.id+'" style="'+chipStyle(o.on)+'">'+(o.on?'On':'Off')+'</span> <span class="v" data-e="'+o.id+'">Edit</span> <span class="v" data-r="'+o.id+'">Remove</span></span></div>'}).join(''):'<div style="color:var(--dim)">No overlays yet. Add one below.</div>';
+  var adds=Object.keys(OVT).map(function(k){return '<span class="v" data-a="'+k+'" style="margin:2px;display:inline-block">+ '+esc(OVT[k])+'</span>'}).join('');
+  var yts=ytValid()?'<span class="v">Connected</span>':'<span class="v" id="ovYt" style="background:var(--sel)">Connect YouTube</span>';
+  var m=modal('Stream Overlays','<div style="color:var(--dim)">Things drawn on top of your stream. Change them any time, even while live.</div><div class="fr"><b>YouTube (chat, viewers, subscribers)</b>'+yts+'</div>'+rows+'<div style="margin:8px 0 4px;color:var(--dim)">Add</div><div>'+adds+'</div><div class="fr"><b>Show the setup screen before going live</b><input type="checkbox" id="ovPre"'+(preSkip?'':' checked')+'></div>',
+    [['Done',function(m){preSkip=!$('#ovPre',m).checked;lsSet('obs_preskip',preSkip);if(done)setTimeout(done,30)}]]);
+  var again=function(){closeModal();ovPanel(done)};
+  [].forEach.call(m.querySelectorAll('[data-t]'),function(b){b.addEventListener('click',function(){var o=overlays.filter(function(x){return String(x.id)===b.getAttribute('data-t')})[0];if(o){o.on=!o.on;saveOv();renderOv();again()}})});
+  [].forEach.call(m.querySelectorAll('[data-e]'),function(b){b.addEventListener('click',function(){var o=overlays.filter(function(x){return String(x.id)===b.getAttribute('data-e')})[0];if(o){closeModal();ovEdit(o,function(){ovPanel(done)})}})});
+  [].forEach.call(m.querySelectorAll('[data-r]'),function(b){b.addEventListener('click',function(){var id=b.getAttribute('data-r');overlays=overlays.filter(function(x){return String(x.id)!==id});saveOv();renderOv();again()})});
+  [].forEach.call(m.querySelectorAll('[data-a]'),function(b){b.addEventListener('click',function(){var o=addOverlay(b.getAttribute('data-a'));closeModal();ovPanel(done);if(o.type==='image')pickOvImage(o,function(){toast('Picture added')})})});
+  var yb=$('#ovYt',m);if(yb)yb.addEventListener('click',function(){closeModal();ytConnect()});
+}
+function preLive(go){
+  var list=overlays.length?overlays.map(function(o){return '<div class="fr"><b>'+esc(ovName(o))+'</b><span class="v" data-t="'+o.id+'" style="'+chipStyle(o.on)+'">'+(o.on?'On':'Off')+'</span></div>'}).join(''):'<div style="color:var(--dim)">No overlays yet. Tap Edit overlays to add chat, a logo, a clock and more.</div>';
+  var m=modal('Before you go live',
+    '<div class="fr"><b>Viewers will see</b><span><span class="v" id="plS" style="'+chipStyle(viewMode==='screen')+'">Share Screen</span> <span class="v" id="plC" style="'+chipStyle(viewMode==='card')+'">Black Screen</span></span></div>'+
+    '<div style="margin:6px 0 2px;color:var(--dim)">Overlays</div>'+list+
+    '<div class="fr"><b>Stream key</b><span class="v" id="plK" style="'+chipStyle(!streamCfg.key)+'">'+(streamCfg.key?'Saved':'Add')+'</span></div>'+
+    '<div class="fr"><b>YouTube chat and viewers</b><span class="v" id="plY" style="'+chipStyle(!ytValid())+'">'+(ytValid()?'Connected':'Connect')+'</span></div>'+
+    '<div class="fr"><b>Skip this screen next time</b><input type="checkbox" id="plSkip"></div>',
+    [['Go Live',function(m){if($('#plSkip',m).checked){preSkip=true;lsSet('obs_preskip',true)}go()}],['Edit overlays...',function(){closeModal();ovPanel(function(){preLive(go)});return false}],['Cancel']]);
+  $('#plS',m).addEventListener('click',function(){setViewMode('screen');$('#plS').style.background='var(--sel)';$('#plC').style.background='#3a3f4b'});
+  $('#plC',m).addEventListener('click',function(){setViewMode('card');$('#plC').style.background='var(--sel)';$('#plS').style.background='#3a3f4b'});
+  [].forEach.call(m.querySelectorAll('[data-t]'),function(b){b.addEventListener('click',function(){var o=overlays.filter(function(x){return String(x.id)===b.getAttribute('data-t')})[0];if(o){o.on=!o.on;saveOv();renderOv();b.textContent=o.on?'On':'Off';b.style.background=o.on?'var(--sel)':'#3a3f4b'}})});
+  $('#plK',m).addEventListener('click',function(){closeModal();streamKeyDialog(function(){preLive(go)})});
+  $('#plY',m).addEventListener('click',function(){closeModal();ytConnect()});
 }
 
 /* ---------- mixer: real mic gain/mute, phone volume, recordings ---------- */
@@ -894,7 +1148,7 @@ function menuDef(){
     M('Reset UI',{act:function(){st.docks={scenes:true,sources:true,audio:true,trans:true,ctrl:true};st.srcTB=true;st.status=true;st.lockUI=false;applyLayout()}})];
   D['Profile']=profItems();
   D['Scene Collection']=[M('New',{act:newColl}),M('Duplicate',{act:dupColl}),M('Rename',{act:renameColl}),M('Remove',{act:removeColl}),'-',M('Import',{act:importColl}),M('Export',{act:exportColl}),M('Check for Missing Files',{act:checkMissing}),'-'].concat(colls.map(function(c,i){return M(c.name,{chk:i===collIdx,act:function(){if(i!==collIdx)loadColl(i)}})}));
-  D['Tools']=[M('Auto-Configuration Wizard',{act:autoConfig}),M('WebSocket Server Settings',{act:function(){info('WebSocket Server Settings','<div>A phone app cannot run a WebSocket server, so remote control from other apps is not possible here.</div>')}}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:manageScripts}),M('Automatic Scene Switcher',{act:autoSwitch}),M('Stream Key...',{act:function(){streamKeyDialog()}})];
+  D['Tools']=[M('Auto-Configuration Wizard',{act:autoConfig}),M('WebSocket Server Settings',{act:function(){info('WebSocket Server Settings','<div>A phone app cannot run a WebSocket server, so remote control from other apps is not possible here.</div>')}}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:manageScripts}),M('Automatic Scene Switcher',{act:autoSwitch}),M('Stream Key...',{act:function(){streamKeyDialog()}}),M('Stream Overlays...',{act:function(){ovPanel()}})];
   D['Help']=[M('Help Portal',{act:link(REPO_URL+'#readme')}),M('Visit Website',{act:link(SITE_URL)}),M('Join Discord Server',{act:function(){toast('Discord server is not working yet')}}),'-',
     M('What\u2019s New',{act:link(REPO_URL+'/releases')}),
     M('Log Files',{sub:[M('Show Log Files',{act:showLogFiles}),M('Upload Current Log File',{act:function(){shareText('OBS Studio log',appLog.join('\n')||'(empty)')}}),M('Upload Last Log File',{act:function(){if(!prevLog.length){toast('No previous log yet');return}shareText('OBS Studio last log',prevLog.join('\n'))}}),M('View Current Log',{act:function(){textModal('Current Log',appLog.join('\n')||'(empty)')}})]}),
@@ -1596,6 +1850,7 @@ function handleAuthUrl(u){
   var pa=pendingAuth;pendingAuth=null;
   try{nativePlugin('Browser').close()}catch(e){}
   if(p.state!==pa.state||!p.access_token){toast('Sign-in cancelled');return}
+  if(pa.keep){ytSetToken(p.access_token);return}
   fetchProfile(pa.platform,p.access_token);
 }
 if(isNative()&&nativePlugin('App')){nativePlugin('App').addListener('appUrlOpen',function(ev){handleAuthUrl(ev.url)})}
@@ -1648,7 +1903,9 @@ renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();
 $('#mbScreen').addEventListener('click',function(){setViewMode('screen')});
 $('#mbCard').addEventListener('click',function(){setViewMode('card')});
 $('#mbEdit').addEventListener('click',editCard);
+$('#mbOv').addEventListener('click',function(){ovPanel()});
 renderCard();
+renderOv();
 syncPhoneVol();
 openApp();
 })();

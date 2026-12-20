@@ -345,6 +345,7 @@ public class ScreenRecorderPlugin extends Plugin {
         String mode = call.getString("mode", "screen");
         StreamService.mode = "card".equals(mode) ? "card" : "screen";
         StreamService.card = decodeCard(call.getString("card", ""));
+        StreamService.overlay = decodeCard(call.getString("overlay", ""));
         Intent i = new Intent(getContext(), StreamService.class);
         i.setAction(StreamService.ACTION_START);
         i.putExtra("code", result.getResultCode());
@@ -378,6 +379,13 @@ public class ScreenRecorderPlugin extends Plugin {
     public void setCard(PluginCall call) {
         StreamService.card = decodeCard(call.getString("png", ""));
         StreamService.refresh();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setOverlay(PluginCall call) {
+        StreamService.overlay = decodeCard(call.getString("png", ""));
+        StreamService.refreshOverlay();
         call.resolve();
     }
 

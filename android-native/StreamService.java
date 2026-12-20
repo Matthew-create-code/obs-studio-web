@@ -45,11 +45,13 @@ public class StreamService extends Service implements ConnectChecker {
     public static volatile boolean running = false;
     public static volatile String mode = "screen";
     public static volatile Bitmap card = null;
+    public static volatile Bitmap overlay = null;
     public static Events events;
     private static volatile StreamService instance;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private RtmpDisplay display;
+    private ImageObjectFilterRender ovFilter;
     private HandlerThread worker;
     private Handler wh;
     private volatile boolean photoLoop = false;
@@ -188,25 +190,67 @@ public class StreamService extends Service implements ConnectChecker {
     }
 
     // ---- what viewers see: the real screen, or the black card ----
+    // The library frees a bitmap after uploading it to the GPU, so always give it a copy.
+    private static Bitmap dup(Bitmap b) {
+        try {
+            return b.copy(Bitmap.Config.ARGB_8888, false);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     void applyMode() {
         if (display == null) return;
         try {
             GlInterface gl = display.getGlInterface();
             if (gl == null) return;
             gl.clearFilters();
+            ovFilter = null;
             Bitmap c = card;
-            if ("card".equals(mode) && c != null) {
-                ImageObjectFilterRender f = new ImageObjectFilterRender();
-                gl.addFilter(f);
-                f.setImage(c);
-                f.setScale(100f, 100f);
-                f.setPosition(TranslateTo.CENTER);
-            } else if ("card".equals(mode)) {
-                // no picture yet: still hide the screen
+            boolean isCard = "card".equals(mode);
+            if (isCard && c != null) {
+                Bitmap cc = dup(c);
+                if (cc != null) {
+                    ImageObjectFilterRender f = new ImageObjectFilterRender();
+                    gl.addFilter(f);
+                    f.setImage(cc);
+                    f.setScale(100f, 100f);
+                    f.setPosition(TranslateTo.CENTER);
+                }
+            }
+            if (isCard && c == null) {
                 gl.muteVideo();
+            } else if (gl.isVideoMuted()) {
+                gl.unMuteVideo();
+            }
+            Bitmap ov = overlay;
+            if (ov != null) {
+                Bitmap oc = dup(ov);
+                if (oc != null) {
+                    ImageObjectFilterRender o = new ImageObjectFilterRender();
+                    gl.addFilter(o);
+                    o.setImage(oc);
+                    o.setScale(100f, 100f);
+                    o.setPosition(TranslateTo.CENTER);
+                    ovFilter = o;
+                }
+            }
+        } catch (Throwable t) { }
+    }
+
+    void applyOverlay() {
+        if (display == null) return;
+        try {
+            Bitmap ov = overlay;
+            if (ov == null || ovFilter == null) {
+                applyMode();
                 return;
             }
-            if (gl.isVideoMuted()) gl.unMuteVideo();
+            Bitmap oc = dup(ov);
+            if (oc == null) return;
+            ovFilter.setImage(oc);
+            ovFilter.setScale(100f, 100f);
+            ovFilter.setPosition(TranslateTo.CENTER);
         } catch (Throwable t) { }
     }
 
@@ -224,6 +268,17 @@ public class StreamService extends Service implements ConnectChecker {
             @Override
             public void run() {
                 s.applyMode();
+            }
+        });
+    }
+
+    static void refreshOverlay() {
+        final StreamService s = instance;
+        if (s == null) return;
+        s.main.post(new Runnable() {
+            @Override
+            public void run() {
+                s.applyOverlay();
             }
         });
     }

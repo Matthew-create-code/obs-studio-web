@@ -45,6 +45,21 @@ public class ScreenRecorderPlugin extends Plugin {
             @Override
             public void fail(String m) { }
         };
+        StreamService.events = new StreamService.Events() {
+            @Override
+            public void state(String s, String reason) {
+                JSObject o = new JSObject();
+                o.put("state", s);
+                o.put("reason", reason == null ? "" : reason);
+                notifyListeners("streamState", o);
+            }
+            @Override
+            public void frame(String b64) {
+                JSObject o = new JSObject();
+                o.put("data", b64);
+                notifyListeners("frame", o);
+            }
+        };
     }
 
     @PluginMethod
@@ -55,6 +70,10 @@ public class ScreenRecorderPlugin extends Plugin {
         }
         if (ScreenRecordService.busy) {
             call.reject("Still saving the last recording");
+            return;
+        }
+        if (StreamService.running) {
+            call.reject("Stop streaming first");
             return;
         }
         boolean wantMic = call.getBoolean("mic", true);
@@ -181,6 +200,7 @@ public class ScreenRecorderPlugin extends Plugin {
         ScreenRecordService.micGain = (float) gv;
         Boolean m = call.getBoolean("muted", false);
         ScreenRecordService.micMuted = m != null && m.booleanValue();
+        StreamService.refreshMic();
         call.resolve();
     }
 
@@ -276,6 +296,105 @@ public class ScreenRecorderPlugin extends Plugin {
             call.resolve();
         } catch (Exception e) {
             call.reject("No video player found");
+        }
+    }
+
+    // ---------------- live streaming ----------------
+    @PluginMethod
+    public void startStream(PluginCall call) {
+        if (ScreenRecordService.running || ScreenRecordService.busy) {
+            call.reject("Stop recording first");
+            return;
+        }
+        if (StreamService.running) {
+            call.reject("Already streaming");
+            return;
+        }
+        String url = call.getString("url");
+        if (url == null || url.length() < 8) {
+            call.reject("No stream address");
+            return;
+        }
+        Boolean wantMic = call.getBoolean("mic", true);
+        if (wantMic != null && wantMic.booleanValue() && getPermissionState("mic") != PermissionState.GRANTED) {
+            requestPermissionForAlias("mic", call, "streamMicResult");
+        } else {
+            launchStream(call);
+        }
+    }
+
+    @PermissionCallback
+    private void streamMicResult(PluginCall call) {
+        launchStream(call);
+    }
+
+    private void launchStream(PluginCall call) {
+        MediaProjectionManager mgr = (MediaProjectionManager) getContext().getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        startActivityForResult(call, mgr.createScreenCaptureIntent(), "streamProjectionResult");
+    }
+
+    @ActivityCallback
+    private void streamProjectionResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            call.reject("Screen sharing was cancelled");
+            return;
+        }
+        Boolean wantMic = call.getBoolean("mic", true);
+        boolean mic = getPermissionState("mic") == PermissionState.GRANTED && wantMic != null && wantMic.booleanValue();
+        String mode = call.getString("mode", "screen");
+        StreamService.mode = "card".equals(mode) ? "card" : "screen";
+        StreamService.card = decodeCard(call.getString("card", ""));
+        Intent i = new Intent(getContext(), StreamService.class);
+        i.setAction(StreamService.ACTION_START);
+        i.putExtra("code", result.getResultCode());
+        i.putExtra("data", result.getData());
+        i.putExtra("url", call.getString("url"));
+        i.putExtra("mic", mic);
+        i.putExtra("mode", StreamService.mode);
+        ContextCompat.startForegroundService(getContext(), i);
+        JSObject o = new JSObject();
+        o.put("started", true);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void stopStream(PluginCall call) {
+        Intent i = new Intent(getContext(), StreamService.class);
+        i.setAction(StreamService.ACTION_STOP);
+        getContext().startService(i);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setStreamMode(PluginCall call) {
+        String m = call.getString("mode", "screen");
+        StreamService.mode = "card".equals(m) ? "card" : "screen";
+        StreamService.refresh();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setCard(PluginCall call) {
+        StreamService.card = decodeCard(call.getString("png", ""));
+        StreamService.refresh();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void isStreaming(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("streaming", StreamService.running);
+        call.resolve(o);
+    }
+
+    private static android.graphics.Bitmap decodeCard(String b64) {
+        if (b64 == null || b64.length() < 16) return null;
+        try {
+            byte[] raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+            return android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length);
+        } catch (Throwable t) {
+            return null;
         }
     }
 }

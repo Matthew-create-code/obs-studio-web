@@ -158,6 +158,9 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
 .mm .sub{position:absolute;left:100%;top:-4px;z-index:70}
 .mm hr{margin:3px 0}
 #sceneList.grid{display:grid;grid-template-columns:1fr 1fr}
+#modeBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:40;display:flex;gap:6px;background:rgba(20,21,27,.88);padding:4px;border-radius:8px}
+.mb{padding:5px 12px;font-size:13px;border-radius:6px;background:#2b2e3a;color:#ddd;cursor:pointer;user-select:none;white-space:nowrap}
+.mb.on{background:var(--sel,#2a5bd7);color:#fff}
 .meter{filter:brightness(.5) saturate(.85)}
 
 .layer{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}
@@ -191,7 +194,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#000;font-family:"Se
   </div>
   <div id="menubar"></div>
 
-  <div id="main"><div id="pv"></div></div>
+  <div id="main"><div id="modeBar"><div class="mb on" id="mbScreen">Share Screen</div><div class="mb" id="mbCard">Black Screen</div><div class="mb" id="mbEdit" style="display:none">Edit</div></div><div id="pv"></div></div>
 
   <div id="props">
     <div class="nm" id="srcName">No source selected</div>
@@ -327,6 +330,150 @@ function applyLayout(){
   $('#props').style.display=st.srcTB?'':'none';
   $('#status').style.display=st.status?'':'none';
 }
+/* ---------- live streaming: stream key, Share Screen / Black Screen, preview ---------- */
+var viewMode='screen',nativeStream=false,liveFrame=null,cardUrl='',cardB64='',liveToken=0;
+var card=lsGet('obs_card',null)||{text:'Be right back',sub:'',bg:'#000000',img:''};
+var streamCfg=lsGet('obs_stream',null)||{server:'rtmp://a.rtmp.youtube.com/live2',key:''};
+function saveCard(){lsSet('obs_card',card)}
+function wrapText(g,text,maxW){
+  var words=String(text).split(/\s+/),lines=[],cur='';
+  words.forEach(function(w){var t=cur?cur+' '+w:w;if(g.measureText(t).width>maxW&&cur){lines.push(cur);cur=w}else cur=t});
+  if(cur)lines.push(cur);return lines;
+}
+function renderCard(){
+  var cv=document.createElement('canvas');cv.width=1280;cv.height=720;
+  var g=cv.getContext&&cv.getContext('2d');
+  if(!g){cardUrl='';cardB64='';updateOverlay();return}
+  var finish=function(){try{cardUrl=cv.toDataURL('image/png');cardB64=cardUrl.split(',')[1]||''}catch(e){cardUrl='';cardB64=''}pushCard();updateOverlay()};
+  var bg=/^#[0-9a-f]{6}$/i.test(card.bg||'')?card.bg:'#000000';
+  g.fillStyle=bg;g.fillRect(0,0,1280,720);
+  var lum=0.299*parseInt(bg.substr(1,2),16)+0.587*parseInt(bg.substr(3,2),16)+0.114*parseInt(bg.substr(5,2),16);
+  var fg=lum>150?'#111111':'#ffffff',fg2=lum>150?'#444444':'#bdbdbd';
+  function layout(img){
+    g.textAlign='center';g.textBaseline='top';
+    var items=[];
+    if(img){var s=Math.min(560/img.width,300/img.height),iw=img.width*s,ih=img.height*s;items.push({h:ih+24,draw:function(y){g.drawImage(img,640-iw/2,y,iw,ih)}})}
+    if(card.text){g.font='bold 76px sans-serif';var lines=wrapText(g,card.text,1100);items.push({h:lines.length*88+16,draw:function(y){g.fillStyle=fg;g.font='bold 76px sans-serif';lines.forEach(function(l,i){g.fillText(l,640,y+i*88)})}})}
+    if(card.sub){g.font='38px sans-serif';var sl=wrapText(g,card.sub,1100);items.push({h:sl.length*48,draw:function(y){g.fillStyle=fg2;g.font='38px sans-serif';sl.forEach(function(l,i){g.fillText(l,640,y+i*48)})}})}
+    var total=items.reduce(function(a,b){return a+b.h},0),y=360-total/2;
+    items.forEach(function(it){it.draw(y);y+=it.h});
+    finish();
+  }
+  if(card.img){var im=new Image();im.onload=function(){layout(im)};im.onerror=function(){layout(null)};im.src=card.img}else layout(null);
+}
+function pushCard(){var R=nativeSR();if(R&&nativeStream&&cardB64){try{R.setCard({png:cardB64}).catch(function(){})}catch(e){}}}
+function updateOverlay(){
+  var ov=document.querySelector('#pv .pvov'),src=null;
+  if(viewMode==='card')src=cardUrl;
+  else if(nativeStream&&liveFrame)src=liveFrame;
+  var cs=document.querySelectorAll('#pv .canvas'),c=cs[cs.length-1];
+  if(!src){if(ov)ov.remove();return}
+  if(!c)return;
+  if(!ov||ov.parentNode!==c){if(ov)ov.remove();ov=document.createElement('div');ov.className='pvov';ov.style.cssText='position:absolute;inset:0;z-index:30;background:#000';ov.innerHTML='<img style="width:100%;height:100%;object-fit:fill;display:block" alt="">';c.appendChild(ov)}
+  var im=ov.firstChild;if(im.getAttribute('src')!==src)im.src=src;
+}
+function setViewMode(m){
+  viewMode=m;
+  var a=$('#mbScreen'),b=$('#mbCard'),e=$('#mbEdit');
+  if(a)a.className='mb'+(m==='screen'?' on':'');
+  if(b)b.className='mb'+(m==='card'?' on':'');
+  if(e)e.style.display=m==='card'?'':'none';
+  var R=nativeSR();if(R&&nativeStream){try{R.setStreamMode({mode:m}).catch(function(){})}catch(x){}}
+  if(m==='card'&&!cardUrl)renderCard();
+  updateOverlay();
+}
+function readCardImage(file,cb){
+  if(!file)return;
+  var fr=new FileReader();
+  fr.onload=function(){
+    var im=new Image();
+    im.onload=function(){
+      var s=Math.min(1,1000/Math.max(im.width,im.height)),c=document.createElement('canvas');
+      c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));
+      var g=c.getContext&&c.getContext('2d');
+      if(!g){card.img=fr.result;cb();return}
+      g.drawImage(im,0,0,c.width,c.height);
+      try{card.img=c.toDataURL('image/png')}catch(e){card.img=fr.result}
+      cb();
+    };
+    im.onerror=function(){toast('Could not read that picture')};
+    im.src=fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+function editCard(){
+  var m=modal('Black Screen','<div style="color:var(--dim)">This is what viewers see when you choose Black Screen.</div>'+
+    '<div class="fr"><b>Text</b><input type="text" id="cdT" style="width:170px"></div>'+
+    '<div class="fr"><b>Small text</b><input type="text" id="cdS" style="width:170px"></div>'+
+    '<div class="fr"><b>Background</b><input type="color" id="cdB"></div>'+
+    '<div class="fr"><b>Picture</b><span><span class="v" id="cdI" style="background:var(--sel)">Choose...</span> <span class="v" id="cdX">Remove</span></span></div>',
+    [['Save',function(m){card.text=$('#cdT',m).value.slice(0,120);card.sub=$('#cdS',m).value.slice(0,160);card.bg=$('#cdB',m).value||'#000000';saveCard();renderCard()}],['Cancel']]);
+  $('#cdT',m).value=card.text||'';$('#cdS',m).value=card.sub||'';$('#cdB',m).value=/^#[0-9a-f]{6}$/i.test(card.bg||'')?card.bg:'#000000';
+  if(card.img)$('#cdI',m).textContent='Picture added';
+  $('#cdI',m).addEventListener('click',function(){pickFiles('image/*',false,function(f){readCardImage(f[0],function(){var s=$('#cdI');if(s)s.textContent='Picture added'})})});
+  $('#cdX',m).addEventListener('click',function(){card.img='';var s=$('#cdI');if(s)s.textContent='Choose...'});
+}
+function streamKeyDialog(after){
+  var m=modal('Stream Key','<div style="color:var(--dim)">In YouTube Studio tap Create > Go live > Stream, then copy the Stream key and paste it here. It stays on this phone.</div>'+
+    '<div class="fr"><b>Server</b><input type="text" id="skS" style="width:200px"></div>'+
+    '<div class="fr"><b>Stream key</b><input type="password" id="skK" style="width:200px"></div>',
+    [['Save',function(m){
+      var s=$('#skS',m).value.trim(),k=$('#skK',m).value.trim();
+      if(!/^rtmps?:\/\//i.test(s)){toast('The server must start with rtmp://');return false}
+      if(!k){toast('Paste your stream key');return false}
+      streamCfg={server:s,key:k};lsSet('obs_stream',streamCfg);toast('Stream key saved');
+      if(typeof after==='function')setTimeout(after,50);
+    }],['Cancel']]);
+  $('#skS',m).value=streamCfg.server;$('#skK',m).value=streamCfg.key||'';
+}
+function stopLive(){
+  if(nativeStream){
+    var R=nativeSR();liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;
+    renderControls();updateOverlay();toast('Streaming stopped');
+    if(R){try{R.stopStream().catch(function(){})}catch(e){}}
+    return;
+  }
+  streaming=false;toast('Streaming stopped');renderControls();stopShare();
+}
+function startNativeLive(){
+  var R=nativeSR();
+  if(recording){toast('Stop recording first');return}
+  if(!streamCfg.key){streamKeyDialog(startNativeLive);return}
+  mixApply();
+  if(viewMode==='card'&&!cardB64)renderCard();
+  var url=streamCfg.server.replace(/\/+$/,'')+'/'+streamCfg.key,tok=++liveToken;
+  toast('Starting stream...');
+  R.startStream({url:url,mode:viewMode,mic:true,card:cardB64||''}).then(function(){
+    if(tok!==liveToken)return;
+    nativeStream=true;shareOn=true;streaming=true;tStream=0;liveMode='screen';renderControls();
+  }).catch(function(e){
+    var msg=(e&&e.message)||'';
+    toast(/not implemented|unimplemented/i.test(msg)?'Install the newest APK to stream for real':(/Stop recording|Already|saving/i.test(msg)?msg:'Screen sharing was cancelled'));
+  });
+}
+function goLiveClick(){
+  if(streaming){stopLive();return}
+  var R=nativeSR();
+  if(R&&R.startStream){startNativeLive();return}
+  if(account){startLive()}else{liveOptions()}
+}
+if(isNative()){
+  var R9=nativeSR();
+  if(R9&&R9.addListener){
+    R9.addListener('streamState',function(ev){
+      var s=ev&&ev.state,why=(ev&&ev.reason)||'';
+      if(s==='starting'){toast('Connecting...')}
+      else if(s==='connected'){toast('You\u2019re live!')}
+      else if(s==='failed'||s==='stopped'){
+        var was=nativeStream;liveToken++;nativeStream=false;shareOn=false;streaming=false;liveFrame=null;
+        renderControls();updateOverlay();
+        if(s==='failed')toast(was?'Stream stopped: '+(why||'connection lost'):'Could not start the stream'+(why?': '+why:''));
+      }
+    });
+    R9.addListener('frame',function(ev){if(ev&&ev.data){liveFrame='data:image/jpeg;base64,'+ev.data;updateOverlay()}});
+  }
+}
+
 /* ---------- mixer: real mic gain/mute, phone volume, recordings ---------- */
 var phoneVolReady=false,lastPhoneSet=-1;
 function nativeSR(){return isNative()&&nativePlugin('ScreenRecorder')}
@@ -747,7 +894,7 @@ function menuDef(){
     M('Reset UI',{act:function(){st.docks={scenes:true,sources:true,audio:true,trans:true,ctrl:true};st.srcTB=true;st.status=true;st.lockUI=false;applyLayout()}})];
   D['Profile']=profItems();
   D['Scene Collection']=[M('New',{act:newColl}),M('Duplicate',{act:dupColl}),M('Rename',{act:renameColl}),M('Remove',{act:removeColl}),'-',M('Import',{act:importColl}),M('Export',{act:exportColl}),M('Check for Missing Files',{act:checkMissing}),'-'].concat(colls.map(function(c,i){return M(c.name,{chk:i===collIdx,act:function(){if(i!==collIdx)loadColl(i)}})}));
-  D['Tools']=[M('Auto-Configuration Wizard',{act:autoConfig}),M('WebSocket Server Settings',{act:function(){info('WebSocket Server Settings','<div>A phone app cannot run a WebSocket server, so remote control from other apps is not possible here.</div>')}}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:manageScripts}),M('Automatic Scene Switcher',{act:autoSwitch})];
+  D['Tools']=[M('Auto-Configuration Wizard',{act:autoConfig}),M('WebSocket Server Settings',{act:function(){info('WebSocket Server Settings','<div>A phone app cannot run a WebSocket server, so remote control from other apps is not possible here.</div>')}}),M('Output Timer',{act:outputTimer}),M('Scripts',{act:manageScripts}),M('Automatic Scene Switcher',{act:autoSwitch}),M('Stream Key...',{act:function(){streamKeyDialog()}})];
   D['Help']=[M('Help Portal',{act:link(REPO_URL+'#readme')}),M('Visit Website',{act:link(SITE_URL)}),M('Join Discord Server',{act:function(){toast('Discord server is not working yet')}}),'-',
     M('What\u2019s New',{act:link(REPO_URL+'/releases')}),
     M('Log Files',{sub:[M('Show Log Files',{act:showLogFiles}),M('Upload Current Log File',{act:function(){shareText('OBS Studio log',appLog.join('\n')||'(empty)')}}),M('Upload Last Log File',{act:function(){if(!prevLog.length){toast('No previous log yet');return}shareText('OBS Studio last log',prevLog.join('\n'))}}),M('View Current Log',{act:function(){textModal('Current Log',appLog.join('\n')||'(empty)')}})]}),
@@ -932,6 +1079,7 @@ function renderPreview(){
     pv.appendChild(mk('',[A,B]));
   }
   applyT();
+  updateOverlay();
 }
 function pasteSrc(){
   if(!clip)return;
@@ -1296,10 +1444,6 @@ function loadGsi(){
   });
   return gsiP;
 }
-function goLiveClick(){
-  if(streaming){streaming=false;toast('Streaming stopped');renderControls();stopShare();return}
-  if(account){startLive()}else{liveOptions()}
-}
 function startLive(){setTimeout(chooseMode,0)}
 function beginLive(mode){
   streaming=true;tStream=0;liveMode=mode;renderControls();
@@ -1501,6 +1645,10 @@ setInterval(function(){
 
 /* ---------- boot ---------- */
 renderStatic();renderMixer();renderControls();renderAll();applyLayout();fit();
+$('#mbScreen').addEventListener('click',function(){setViewMode('screen')});
+$('#mbCard').addEventListener('click',function(){setViewMode('card')});
+$('#mbEdit').addEventListener('click',editCard);
+renderCard();
 syncPhoneVol();
 openApp();
 })();
